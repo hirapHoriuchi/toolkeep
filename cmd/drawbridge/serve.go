@@ -20,6 +20,7 @@ import (
 	"drawbridge/internal/secret"
 	"drawbridge/internal/server"
 	"drawbridge/internal/servers"
+	"drawbridge/internal/skills"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
 	"drawbridge/internal/upstream"
@@ -133,12 +134,22 @@ func runServe(ctx context.Context) error {
 	if err := rules.Reload(ctx); err != nil {
 		return err
 	}
+	// Agent Skills from a directory, reloaded when its files change.
+	var catalog *skills.Catalog
+	if cfg.SkillsDir != "" {
+		catalog = skills.New(cfg.SkillsDir, logger)
+		if err := catalog.Reload(); err != nil {
+			return err
+		}
+		go catalog.Watch(ctx)
+	}
 	gw := mcpproxy.New(mcpproxy.Options{
 		Implementation: impl, Caller: pool, Authorizer: rules, Identity: oauthserver.Identity,
 		ConnectURL: conns.ConnectURL, Logger: logger,
 		UserCatalog:   func(id string) mcpproxy.Catalog { return mcpproxy.BuildCatalog(pool.UserTools(id), logger) },
 		OnNewIdentity: pool.RefreshUser,
-		Audit:         recorder,
+		Skills:        catalog, CanUseSkill: rules.CanUseSkill,
+		Audit: recorder,
 	})
 	pool.OnUserToolsChanged(gw.Resync)
 	// The settings page lists the per-user servers a user may use at least one tool of.
@@ -173,7 +184,7 @@ func runServe(ctx context.Context) error {
 	conns.Routes(mux)
 	mux.Handle("/api/admin/", admin.New(admin.Options{
 		Store: db, Box: box, Auth: web, Rules: rules, Registry: registry, Pool: pool, Cache: kv, Logger: logger,
-		SealProviderSecret: web.SealProviderSecret, Audit: recorder,
+		SealProviderSecret: web.SealProviderSecret, Audit: recorder, Skills: catalog,
 	}))
 	mux.Handle("GET /admin/", adminui.Handler())
 	mux.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
