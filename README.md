@@ -35,9 +35,9 @@ Claude Code / Claude Desktop / any MCP client
 - **Audit log.** Sign-ins, tool calls (never their arguments), connections and every
   administrative change, kept in the database for a year and then archived to files.
 - **Agent Skills** over the MCP Skills extension, granted by the same policies.
-- **Built for hundreds of concurrent sessions.** Gateway overhead is under a
-  millisecond at 1,000 sessions and 1,000 calls per second (p99 0.8 ms in our load
-  test).
+- **Built for hundreds of concurrent sessions.** At 1,000 sessions and 1,000 calls
+  per second, with every call audited, the gateway adds 0.7 ms at the median and
+  1.6 ms at p99 in our load test.
 
 ## Quick start
 

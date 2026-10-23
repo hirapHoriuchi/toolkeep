@@ -82,4 +82,5 @@ deleted; one replica archives at a time.
 The gateway is stateless apart from open MCP sessions, which are held in memory. Run
 several replicas behind a load balancer with sticky sessions (by `Mcp-Session-Id`), or a
 single replica: in our load test one replica served 1,000 sessions at 1,000 calls per
-second with under 1 ms of added latency and about 90 MB of memory.
+second, auditing every call, adding 0.7 ms at the median and 1.6 ms at p99, in about
+130 MB of memory. Run flat out it handled about 4,800 calls per second.
