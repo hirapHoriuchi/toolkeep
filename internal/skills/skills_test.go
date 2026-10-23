@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -53,6 +54,9 @@ func TestLoadValidatesSkills(t *testing.T) {
 	write(t, dir, "no-description/SKILL.md", "---\nname: no-description\n---\n")
 	write(t, dir, "no-frontmatter/SKILL.md", "# just text\n")
 	write(t, dir, "Bad_Name/SKILL.md", "---\nname: Bad_Name\ndescription: x\n---\n")
+	write(t, dir, "not-json/SKILL.md", "---\nname: not-json\ndescription: x\nscore: .nan\n---\n")
+	write(t, dir, "odd-file/SKILL.md", "---\nname: odd-file\ndescription: x\n---\n")
+	write(t, dir, "odd-file/a#b.md", "x")
 	// A link must not expose files outside the skill.
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	_ = os.WriteFile(outside, []byte("outside"), 0o644)
@@ -181,5 +185,31 @@ func TestServeOverMCP(t *testing.T) {
 	}
 	if len(reads) != 1 {
 		t.Errorf("reads = %v", reads)
+	}
+}
+
+func TestSizeLimitsAndEmptyFiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "big/SKILL.md", "---\nname: big\ndescription: x\n---\n")
+	f, _ := os.Create(filepath.Join(dir, "big", "huge.bin"))
+	_ = f.Truncate(maxBytes + 1)
+	f.Close()
+	write(t, dir, "empty/SKILL.md", "---\nname: empty\ndescription: x\n---\n")
+	write(t, dir, "empty/blank.txt", "")
+	c := New(dir, discard)
+	if err := c.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.Get("big"); ok {
+		t.Error("oversized skill loaded")
+	}
+	s, ok := c.Get("empty")
+	if !ok {
+		t.Fatal("skill with an empty file not loaded")
+	}
+	blank, _ := s.File("blank.txt")
+	raw, _ := json.Marshal(contents(s.URI("blank.txt"), blank))
+	if !strings.Contains(string(raw), `"blob":""`) {
+		t.Errorf("empty file = %s", raw)
 	}
 }

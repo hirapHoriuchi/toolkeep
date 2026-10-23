@@ -141,6 +141,13 @@ func contents(uri string, f File) *mcp.ResourceContents {
 	if path.Ext(f.Path) == ".md" {
 		mt = "text/markdown"
 	}
+	if len(f.Data) == 0 {
+		// An empty text would be omitted from the JSON; an empty blob is not.
+		if mt == "" {
+			mt = "text/plain"
+		}
+		return &mcp.ResourceContents{URI: uri, MIMEType: mt, Blob: []byte{}}
+	}
 	if utf8.Valid(f.Data) {
 		if mt == "" {
 			mt = "text/plain"
