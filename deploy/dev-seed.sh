@@ -11,7 +11,7 @@ DC="docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file de
 
 $DC exec -T -e DEV_ROOT_PASSWORD drawbridge /drawbridge root create -email root@example.com -password-env DEV_ROOT_PASSWORD 2>/dev/null \
   || echo "root already exists"
-for u in user@example.com other@example.com limited@example.com; do
+for u in user@example.com other@example.com limited@example.com admin@example.com; do
   $DC exec -T drawbridge /drawbridge users add "$u" 2>/dev/null || echo "$u already exists"
 done
 if ! $DC exec -T drawbridge /drawbridge providers list | grep -q "Test IdP"; then

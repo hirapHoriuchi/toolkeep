@@ -26,6 +26,7 @@ const (
 	seededUser  = "user@example.com"
 	otherUser   = "other@example.com" // same rights as seededUser
 	limitedUser = "limited@example.com"
+	adminUser   = "admin@example.com" // AdministratorAccess
 )
 
 func gatewayURL(t *testing.T) string {
@@ -379,5 +380,82 @@ func TestPerUserToolListsStayPrivate(t *testing.T) {
 	}
 	if out, isErr := call(t, theirs, "fakekey__drawbridge_connect", nil); !isErr || !connectLink.MatchString(out) {
 		t.Errorf("placeholder for the other user: %q", out)
+	}
+}
+
+// TestAdminGrantsNewServer drives the admin API as an SSO-signed administrator:
+// register a server, make a tool set of one of its tools, tick the matrix cell for a
+// group, and check that a member of the group sees the tool.
+func TestAdminGrantsNewServer(t *testing.T) {
+	ctx := context.Background()
+	admin := oauthflow.NewBrowser(adminUser)
+	if _, err := admin.Visit(ctx, base(t)+"/account"); err != nil {
+		t.Fatal(err)
+	}
+	api := base(t) + "/api/admin"
+	do := func(method, path string, body, out any) int {
+		t.Helper()
+		code, err := admin.JSON(ctx, method, api+path, body, out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+
+	if code := do("POST", "/servers", map[string]any{
+		"name": "fake2", "url": "http://fakeupstream:9000/mcp",
+		"secrets": map[string]any{"headers": map[string]string{"Authorization": "Bearer dev-dummy-token"}},
+	}, nil); code != http.StatusOK {
+		t.Fatalf("register server: %d", code)
+	}
+	t.Cleanup(func() { do("DELETE", "/servers/fake2", nil, nil) })
+
+	var ts struct{ ID string }
+	if code := do("POST", "/toolsets", map[string]any{"name": "fake2-echo", "items": []string{"fake2/echo"}}, &ts); code != http.StatusOK {
+		t.Fatalf("create tool set: %d", code)
+	}
+	t.Cleanup(func() { do("DELETE", "/toolsets/"+ts.ID, nil, nil) })
+
+	var toolsets []struct {
+		ID       string
+		Name     string
+		PolicyID string `json:"policyId"`
+	}
+	do("GET", "/toolsets", nil, &toolsets)
+	var groups []struct{ ID, Name string }
+	do("GET", "/groups", nil, &groups)
+	var policyID, groupID string
+	for _, x := range toolsets {
+		if x.Name == "fake2-echo" {
+			policyID = x.PolicyID
+		}
+	}
+	for _, g := range groups {
+		if g.Name == "limited" {
+			groupID = g.ID
+		}
+	}
+	if code := do("PUT", "/attachments", map[string]any{
+		"policyId": policyID, "principalType": "group", "principalId": groupID, "attached": true,
+	}, nil); code != http.StatusNoContent {
+		t.Fatalf("tick matrix cell: %d", code)
+	}
+
+	cs, err := connectAs(t, limitedUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForTool(t, cs, "fake2__echo")
+	if out, isErr := call(t, cs, "fake2__echo", map[string]any{"text": "via admin"}); isErr || out != "via admin" {
+		t.Errorf("new tool: %q (isError=%v)", out, isErr)
+	}
+
+	// A plain user cannot reach the admin API.
+	plain := oauthflow.NewBrowser(seededUser)
+	if _, err := plain.Visit(ctx, base(t)+"/account"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := plain.JSON(ctx, "GET", api+"/servers", nil, nil); code != http.StatusForbidden {
+		t.Errorf("plain user on the admin API: %d", code)
 	}
 }

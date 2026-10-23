@@ -1,7 +1,8 @@
 {
   "groups": [
     { "name": "developers", "description": "Dummy group: every fake tool", "members": ["user@example.com", "other@example.com"] },
-    { "name": "limited", "description": "Dummy group: the echo tool only", "members": ["limited@example.com"] }
+    { "name": "limited", "description": "Dummy group: the echo tool only", "members": ["limited@example.com"] },
+    { "name": "admins", "description": "Dummy group: full administration", "members": ["admin@example.com"] }
   ],
   "toolsets": [
     { "name": "echo-only", "items": ["fake/echo"] }
@@ -22,6 +23,7 @@
   ],
   "attachments": [
     { "policy": "FakeTools", "group": "developers" },
-    { "policy": "EchoOnly", "group": "limited" }
+    { "policy": "EchoOnly", "group": "limited" },
+    { "policy": "AdministratorAccess", "group": "admins" }
   ]
 }
