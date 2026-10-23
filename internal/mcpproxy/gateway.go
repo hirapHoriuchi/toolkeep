@@ -52,7 +52,12 @@ type Options struct {
 	Identity func(*http.Request) string
 	// ConnectURL returns the page where a user connects their account for a server.
 	ConnectURL func(server string) string
-	Logger     *slog.Logger
+	// UserCatalog returns the tools only this identity sees: those of per-user servers,
+	// listed with the identity's own credentials.
+	UserCatalog func(identity string) Catalog
+	// OnNewIdentity runs when an identity first connects, e.g. to fetch its own tool lists.
+	OnNewIdentity func(identity string)
+	Logger        *slog.Logger
 }
 
 // Gateway keeps one MCP server per identity, holding exactly the tools that identity may
@@ -72,6 +77,7 @@ type identityServer struct {
 
 	mu      sync.Mutex                   // serializes syncs of this identity
 	exposed map[string][sha256.Size]byte // tool name -> fingerprint currently registered
+	own     Catalog                      // this identity's per-user tools, guarded by mu
 }
 
 func (s *identityServer) touch() { s.lastUsed.Store(time.Now().UnixNano()) }
@@ -115,6 +121,9 @@ func (g *Gateway) serverFor(r *http.Request) *mcp.Server {
 	g.mu.Unlock()
 	if !ok {
 		g.sync(id, s)
+		if g.opts.OnNewIdentity != nil {
+			g.opts.OnNewIdentity(id)
+		}
 	}
 	return s.srv
 }
@@ -184,11 +193,17 @@ func (g *Gateway) sync(id string, s *identityServer) {
 	g.mu.RLock()
 	c := g.catalog
 	g.mu.RUnlock()
+	s.own = nil
+	if g.opts.UserCatalog != nil {
+		s.own = g.opts.UserCatalog(id)
+	}
 
 	want := make(map[string]Entry)
-	for name, e := range c {
-		if g.opts.Authorizer.CanUseTool(id, e) {
-			want[name] = e
+	for _, cat := range []Catalog{c, s.own} {
+		for name, e := range cat {
+			if g.opts.Authorizer.CanUseTool(id, e) {
+				want[name] = e
+			}
 		}
 	}
 
@@ -230,10 +245,16 @@ func (g *Gateway) handler(id, name string) mcp.ToolHandler {
 		// Re-check at call time: the client's tool list may predate a permission change.
 		g.mu.RLock()
 		e, ok := g.catalog[name]
-		if s := g.servers[id]; s != nil {
-			s.touch()
-		}
+		s := g.servers[id]
 		g.mu.RUnlock()
+		if s != nil {
+			s.touch()
+			if !ok {
+				s.mu.Lock()
+				e, ok = s.own[name]
+				s.mu.Unlock()
+			}
+		}
 		if !ok || !g.opts.Authorizer.CanUseTool(id, e) {
 			return toolError(fmt.Sprintf("tool %q is not available to you", name)), nil
 		}
