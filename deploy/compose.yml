@@ -4,7 +4,7 @@ name: drawbridge
 
 services:
   drawbridge:
-    image: ${DRAWBRIDGE_IMAGE:-drawbridge}:${DRAWBRIDGE_VERSION:-latest}
+    image: ${DRAWBRIDGE_IMAGE:-drawbridge}:${DRAWBRIDGE_VERSION:-edge}
     restart: unless-stopped
     # Must exceed DRAWBRIDGE_SHUTDOWN_TIMEOUT so in-flight requests can finish before SIGKILL.
     stop_grace_period: 20s
