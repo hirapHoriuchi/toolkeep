@@ -72,10 +72,13 @@ func (s *Service) oauthConfig(p store.Provider, provider *oidc.Provider) (*oauth
 		ClientID:     p.ClientID,
 		ClientSecret: string(clientSecret),
 		Endpoint:     provider.Endpoint(),
-		RedirectURL:  s.opts.PublicURL.String() + "/login/sso/callback",
+		RedirectURL:  s.SSOCallbackURL(),
 		Scopes:       []string{oidc.ScopeOpenID, "email", "profile"},
 	}, nil
 }
+
+// SSOCallbackURL is the redirect URI to register with identity providers.
+func (s *Service) SSOCallbackURL() string { return s.opts.PublicURL.String() + "/login/sso/callback" }
 
 // SealProviderSecret encrypts an identity provider's client secret for its row.
 func (s *Service) SealProviderSecret(id, clientSecret string) []byte {

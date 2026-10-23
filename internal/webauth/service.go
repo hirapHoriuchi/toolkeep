@@ -72,7 +72,12 @@ type Service struct {
 
 	oidcMu    sync.Mutex
 	oidcCache map[string]*oidcClient // provider ID -> discovered configuration
+
+	isAdmin func(store.User) bool // shows the admin UI link; nil hides it
 }
+
+// SetAdminCheck tells the account page who may open the admin UI.
+func (s *Service) SetAdminCheck(f func(store.User) bool) { s.isAdmin = f }
 
 // New creates the Service.
 func New(opts Options) (*Service, error) {

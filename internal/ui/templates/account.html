@@ -1,5 +1,6 @@
 {{define "content"}}
 <p class="muted">{{t .Lang "acct.signedin" .Data.Email}}</p>
+{{if .Data.Admin}}<a class="button" href="/admin/">{{t .Lang "acct.admin"}}</a>{{end}}
 {{if .Data.Root}}
 <h2>{{t .Lang "acct.factors"}}</h2>
 {{if not .Data.Factors}}<p class="warn">{{t .Lang "acct.none"}}</p>{{end}}

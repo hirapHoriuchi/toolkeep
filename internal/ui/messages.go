@@ -95,6 +95,7 @@ var messages = map[string]map[string]string{
 		"conn.done":        "Connected",
 		"conn.donebody":    "Your %s account is connected. Return to your application and try again.",
 		"acct.connections": "Your connections and client setup",
+		"acct.admin":       "Open the admin console",
 	},
 	"ja": {
 		"error.title":      "エラーが発生しました",
@@ -188,5 +189,6 @@ var messages = map[string]map[string]string{
 		"conn.done":        "接続しました",
 		"conn.donebody":    "%s のアカウントを接続しました。アプリに戻って、もう一度お試しください。",
 		"acct.connections": "接続とクライアントの設定",
+		"acct.admin":       "管理コンソールを開く",
 	},
 }

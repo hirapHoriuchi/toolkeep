@@ -47,7 +47,10 @@ func (s *Service) accountPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := cur.User
-	data := map[string]any{"Email": u.Email, "Root": u.IsRoot, "KeysAvailable": s.webauthn != nil}
+	data := map[string]any{
+		"Email": u.Email, "Root": u.IsRoot, "KeysAvailable": s.webauthn != nil,
+		"Admin": cur.Session.State == store.SessionAuthenticated && s.isAdmin != nil && s.isAdmin(u),
+	}
 	if u.IsRoot {
 		factors, err := s.opts.Store.Factors(r.Context(), u.ID)
 		if err != nil {
