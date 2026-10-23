@@ -1,0 +1,302 @@
+package admin_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"drawbridge/internal/access"
+	"drawbridge/internal/admin"
+	"drawbridge/internal/mcpproxy"
+	"drawbridge/internal/secret"
+	"drawbridge/internal/servers"
+	"drawbridge/internal/store"
+	"drawbridge/internal/testutil/testdb"
+	"drawbridge/internal/ui"
+	"drawbridge/internal/upstream"
+	"drawbridge/internal/webauth"
+)
+
+var ctx = context.Background()
+
+type env struct {
+	t     *testing.T
+	db    *store.Store
+	rules *access.Engine
+	url   string
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	db := testdb.New(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	box, _ := secret.NewBox(bytes.Repeat([]byte{3}, secret.KeySize))
+	pages, _ := ui.New(logger)
+	public, _ := url.Parse("http://gw.test")
+	web, err := webauth.New(webauth.Options{Store: db, Box: box, UI: pages, PublicURL: public, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := access.NewEngine(db, logger)
+	if err := rules.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pool := upstream.NewPool(nil, &mcp.Implementation{Name: "t", Version: "t"}, nil, logger)
+	file := []upstream.ServerConfig{{Name: "fromfile", URL: "https://file.test/mcp", Source: upstream.SourceFile}}
+	reg := servers.New(db, box, file, pool, logger)
+	if err := reg.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	api := admin.New(admin.Options{
+		Store: db, Box: box, Auth: web, Rules: rules, Registry: reg, Pool: pool, Logger: logger,
+		SealProviderSecret: web.SealProviderSecret,
+	})
+	ts := httptest.NewServer(api)
+	t.Cleanup(ts.Close)
+	return &env{t: t, db: db, rules: rules, url: ts.URL}
+}
+
+// session signs a user in and returns their session cookie value.
+func (e *env) session(u store.User) string {
+	e.t.Helper()
+	token := secret.NewToken()
+	if err := e.db.CreateSession(ctx, secret.Hash(token), u.ID, store.SessionAuthenticated, time.Hour); err != nil {
+		e.t.Fatal(err)
+	}
+	return token
+}
+
+func (e *env) root() store.User {
+	e.t.Helper()
+	tok := secret.NewToken()
+	_ = e.db.SetSetupToken(ctx, secret.Hash(tok))
+	u, err := e.db.CreateRoot(ctx, secret.Hash(tok), "root@example.com", "x")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return u
+}
+
+// do sends a JSON request as the session's user and decodes the answer into out.
+func (e *env) do(session, method, path string, body any, out any) int {
+	e.t.Helper()
+	var r io.Reader
+	if body != nil {
+		data, _ := json.Marshal(body)
+		r = bytes.NewReader(data)
+	}
+	req, _ := http.NewRequest(method, e.url+path, r)
+	if session != "" {
+		req.AddCookie(&http.Cookie{Name: "drawbridge_session", Value: session})
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		_ = json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode
+}
+
+func TestRequiresSignInAndPermission(t *testing.T) {
+	e := newEnv(t)
+	if code := e.do("", "GET", "/api/admin/me", nil, nil); code != http.StatusUnauthorized {
+		t.Errorf("anonymous: %d", code)
+	}
+	u, _ := e.db.CreateUser(ctx, "plain@example.com", "")
+	if code := e.do(e.session(u), "GET", "/api/admin/me", nil, nil); code != http.StatusForbidden {
+		t.Errorf("user without admin:AccessUI: %d", code)
+	}
+}
+
+func TestPartialAdmin(t *testing.T) {
+	e := newEnv(t)
+	u, _ := e.db.CreateUser(ctx, "groups-admin@example.com", "")
+	err := e.db.ApplyAccess(ctx, store.AccessConfig{
+		Policies: []store.PolicyConfig{{Name: "GroupAdmin", Document: json.RawMessage(
+			`{"statements":[{"effect":"Allow","actions":["admin:AccessUI","admin:ManageGroups","admin:ManagePolicies"],"resources":["mgw:admin"]}]}`)}},
+		Attachments: []store.AttachmentConfig{{Policy: "GroupAdmin", User: u.Email}},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.rules.Reload(ctx)
+	s := e.session(u)
+
+	var me struct{ Actions []string }
+	e.do(s, "GET", "/api/admin/me", nil, &me)
+	if strings.Contains(strings.Join(me.Actions, ","), "ManageServers") {
+		t.Errorf("me lists actions the user lacks: %v", me.Actions)
+	}
+	if code := e.do(s, "GET", "/api/admin/groups", nil, nil); code != http.StatusOK {
+		t.Errorf("allowed area: %d", code)
+	}
+	if code := e.do(s, "GET", "/api/admin/servers", nil, nil); code != http.StatusForbidden {
+		t.Errorf("servers without permission: %d", code)
+	}
+
+	// Granting AdministratorAccess is reserved for root.
+	var policies []store.Policy
+	e.do(s, "GET", "/api/admin/policies", nil, &policies)
+	var adminID string
+	for _, p := range policies {
+		if p.Name == "AdministratorAccess" {
+			adminID = p.ID
+		}
+	}
+	code := e.do(s, "PUT", "/api/admin/attachments", map[string]any{
+		"policyId": adminID, "principalType": "user", "principalId": u.ID, "attached": true,
+	}, nil)
+	if code != http.StatusForbidden {
+		t.Errorf("non-root granted AdministratorAccess: %d", code)
+	}
+}
+
+func TestMatrixGrantsToolset(t *testing.T) {
+	e := newEnv(t)
+	s := e.session(e.root())
+	member, _ := e.db.CreateUser(ctx, "member@example.com", "")
+
+	var created struct{ ID string }
+	if code := e.do(s, "POST", "/api/admin/toolsets", map[string]any{"name": "wiki-read", "items": []string{"wiki/get_*"}}, &created); code != http.StatusOK {
+		t.Fatalf("create toolset: %d", code)
+	}
+	if code := e.do(s, "POST", "/api/admin/toolsets", map[string]any{"name": "bad", "items": []string{"no-slash"}}, nil); code != http.StatusBadRequest {
+		t.Errorf("invalid item accepted: %d", code)
+	}
+	var group struct{ ID string }
+	e.do(s, "POST", "/api/admin/groups", map[string]any{"name": "readers", "members": []string{member.ID}}, &group)
+
+	var toolsets []struct {
+		ID       string
+		PolicyID string `json:"policyId"`
+	}
+	e.do(s, "GET", "/api/admin/toolsets", nil, &toolsets)
+	if len(toolsets) != 1 || toolsets[0].PolicyID == "" {
+		t.Fatalf("toolsets = %+v", toolsets)
+	}
+	if code := e.do(s, "PUT", "/api/admin/attachments", map[string]any{
+		"policyId": toolsets[0].PolicyID, "principalType": "group", "principalId": group.ID, "attached": true,
+	}, nil); code != http.StatusNoContent {
+		t.Fatalf("tick matrix cell: %d", code)
+	}
+	if !e.rules.CanUseTool(member.ID, mcpproxy.Entry{Server: "wiki", Original: "get_page"}) {
+		t.Error("tool set not granted through the matrix")
+	}
+	if e.rules.CanUseTool(member.ID, mcpproxy.Entry{Server: "wiki", Original: "edit_page"}) {
+		t.Error("granted more than the tool set")
+	}
+
+	// Renaming the tool set keeps the grant.
+	e.do(s, "PUT", "/api/admin/toolsets/"+created.ID, map[string]any{"name": "wiki-readers", "items": []string{"wiki/get_*"}}, nil)
+	if !e.rules.CanUseTool(member.ID, mcpproxy.Entry{Server: "wiki", Original: "get_page"}) {
+		t.Error("renaming the tool set dropped the grant")
+	}
+	// Deleting it removes the grant.
+	e.do(s, "DELETE", "/api/admin/toolsets/"+created.ID, nil, nil)
+	if e.rules.CanUseTool(member.ID, mcpproxy.Entry{Server: "wiki", Original: "get_page"}) {
+		t.Error("deleting the tool set kept the grant")
+	}
+}
+
+func TestServerRegistration(t *testing.T) {
+	e := newEnv(t)
+	s := e.session(e.root())
+	input := map[string]any{
+		"name": "wiki", "url": "https://wiki.test/mcp", "timeout": "30s",
+		"secrets": map[string]any{"headers": map[string]string{"Authorization": "Bearer dummy-secret"}},
+	}
+	if code := e.do(s, "POST", "/api/admin/servers", input, nil); code != http.StatusOK {
+		t.Fatalf("register: %d", code)
+	}
+	var list []map[string]any
+	e.do(s, "GET", "/api/admin/servers", nil, &list)
+	raw, _ := json.Marshal(list)
+	if strings.Contains(string(raw), "dummy-secret") {
+		t.Error("secret header value returned by the API")
+	}
+	if !strings.Contains(string(raw), `"secretHeaderKeys":["Authorization"]`) {
+		t.Errorf("secret header name not listed: %s", raw)
+	}
+	if code := e.do(s, "PUT", "/api/admin/servers/fromfile", map[string]any{"url": "https://x.test/mcp"}, nil); code != http.StatusConflict {
+		t.Errorf("editing a file-defined server: %d", code)
+	}
+	if code := e.do(s, "POST", "/api/admin/servers", map[string]any{"name": "Bad_Name", "url": "https://x.test"}, nil); code != http.StatusBadRequest {
+		t.Errorf("invalid name: %d", code)
+	}
+	if code := e.do(s, "POST", "/api/admin/servers", map[string]any{"name": "evil", "url": "https://x.test", "headers": map[string]string{"Host": "a"}}, nil); code != http.StatusBadRequest {
+		t.Errorf("reserved header: %d", code)
+	}
+	// Editing without secrets keeps them.
+	if code := e.do(s, "PUT", "/api/admin/servers/wiki", map[string]any{"url": "https://wiki.test/v2"}, nil); code != http.StatusOK {
+		t.Fatalf("edit: %d", code)
+	}
+	e.do(s, "GET", "/api/admin/servers", nil, &list)
+	raw, _ = json.Marshal(list)
+	if !strings.Contains(string(raw), "Authorization") || !strings.Contains(string(raw), "wiki.test/v2") {
+		t.Errorf("after edit: %s", raw)
+	}
+	if code := e.do(s, "DELETE", "/api/admin/servers/wiki", nil, nil); code != http.StatusNoContent {
+		t.Errorf("delete: %d", code)
+	}
+}
+
+func TestProviders(t *testing.T) {
+	e := newEnv(t)
+	s := e.session(e.root())
+	var out struct {
+		ID          string
+		RedirectURI string `json:"redirectUri"`
+	}
+	code := e.do(s, "POST", "/api/admin/providers", map[string]any{
+		"kind": "microsoft", "name": "M365", "tenant": "11111111-2222-3333-4444-555555555555",
+		"clientId": "cid", "clientSecret": "dummy", "enabled": true,
+	}, &out)
+	if code != http.StatusOK || out.RedirectURI != "http://gw.test/login/sso/callback" {
+		t.Fatalf("create: %d %+v", code, out)
+	}
+	if code := e.do(s, "POST", "/api/admin/providers", map[string]any{"kind": "microsoft", "name": "x", "tenant": "common", "clientId": "c", "clientSecret": "s"}, nil); code != http.StatusBadRequest {
+		t.Errorf("multi-tenant issuer accepted: %d", code)
+	}
+	var list []map[string]any
+	e.do(s, "GET", "/api/admin/providers", nil, &list)
+	raw, _ := json.Marshal(list)
+	if strings.Contains(string(raw), "dummy") || !strings.Contains(string(raw), "login.microsoftonline.com/11111111") {
+		t.Errorf("providers = %s", raw)
+	}
+}
+
+func TestUsers(t *testing.T) {
+	e := newEnv(t)
+	root := e.root()
+	s := e.session(root)
+	var created struct{ ID string }
+	if code := e.do(s, "POST", "/api/admin/users", map[string]string{"email": "new@example.com"}, &created); code != http.StatusOK {
+		t.Fatalf("add: %d", code)
+	}
+	if code := e.do(s, "POST", "/api/admin/users", map[string]string{"email": "New@Example.com"}, nil); code != http.StatusConflict {
+		t.Errorf("duplicate: %d", code)
+	}
+	if code := e.do(s, "POST", "/api/admin/users", map[string]string{"email": "Name <x@example.com>"}, nil); code != http.StatusBadRequest {
+		t.Errorf("display-name form accepted: %d", code)
+	}
+	if code := e.do(s, "PATCH", "/api/admin/users/"+created.ID, map[string]any{"disabled": true}, nil); code != http.StatusNoContent {
+		t.Errorf("disable: %d", code)
+	}
+	if code := e.do(s, "PATCH", "/api/admin/users/"+root.ID, map[string]any{"disabled": true}, nil); code != http.StatusConflict {
+		t.Errorf("disabling yourself: %d", code)
+	}
+}

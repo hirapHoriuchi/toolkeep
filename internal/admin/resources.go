@@ -1,0 +1,576 @@
+package admin
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/mail"
+	"slices"
+	"strconv"
+	"strings"
+
+	"drawbridge/internal/access"
+	"drawbridge/internal/mcpproxy"
+	"drawbridge/internal/servers"
+	"drawbridge/internal/store"
+	"drawbridge/internal/upstream"
+	"drawbridge/internal/webauth"
+)
+
+// --- servers ---
+
+func (a *API) listServers(w http.ResponseWriter, r *http.Request, _ caller) {
+	list, err := a.opts.Registry.List(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	tools := a.opts.Pool.Tools()
+	type row struct {
+		servers.View
+		Tools int `json:"tools"`
+	}
+	out := make([]row, 0, len(list))
+	for _, v := range list {
+		out = append(out, row{View: v, Tools: len(tools[v.Name])})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type serverInput struct {
+	upstream.ServerConfig
+	Enabled *bool `json:"enabled"`
+	// Secrets replaces the stored secrets when set; omit it to keep them.
+	Secrets *servers.Secrets `json:"secrets"`
+}
+
+func (a *API) saveServer(w http.ResponseWriter, r *http.Request, _ caller) {
+	var in serverInput
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if name := r.PathValue("name"); name != "" {
+		in.Name = name
+	}
+	enabled := in.Enabled == nil || *in.Enabled
+	if err := a.opts.Registry.Save(r.Context(), in.ServerConfig, in.Secrets, enabled); err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.opts.Logger.Info("upstream server saved", "server", in.Name)
+	a.announce(r.Context(), servers.ChangeChannel)
+	writeJSON(w, http.StatusOK, map[string]string{"name": in.Name})
+}
+
+func (a *API) deleteServer(w http.ResponseWriter, r *http.Request, _ caller) {
+	if err := a.opts.Registry.Delete(r.Context(), r.PathValue("name")); err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.opts.Logger.Info("upstream server deleted", "server", r.PathValue("name"))
+	a.announce(r.Context(), servers.ChangeChannel)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// toolView is one tool in the catalog.
+type toolView struct {
+	Server      string `json:"server"`
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// maxPage bounds a page of tools.
+const maxPage = 500
+
+// searchTools pages through the shared catalog. q matches server, name, title or
+// description, ignoring case.
+func (a *API) searchTools(w http.ResponseWriter, r *http.Request, _ caller) {
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	server := r.URL.Query().Get("server")
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > maxPage {
+		limit = maxPage
+	}
+	var all []toolView
+	for srv, tools := range a.opts.Pool.Tools() {
+		if server != "" && srv != server {
+			continue
+		}
+		for _, t := range tools {
+			v := toolView{Server: srv, Name: t.Name, Title: t.Title, Description: t.Description}
+			if q == "" || strings.Contains(strings.ToLower(srv+"/"+v.Name+" "+v.Title+" "+v.Description), q) {
+				all = append(all, v)
+			}
+		}
+	}
+	slices.SortFunc(all, func(x, y toolView) int { return strings.Compare(x.Server+"/"+x.Name, y.Server+"/"+y.Name) })
+	total := len(all)
+	if offset < 0 || offset > total {
+		offset = total
+	}
+	end := min(offset+limit, total)
+	writeJSON(w, http.StatusOK, map[string]any{"total": total, "items": all[offset:end]})
+}
+
+// --- tool sets ---
+
+func (a *API) listToolsets(w http.ResponseWriter, r *http.Request, _ caller) {
+	d, err := a.opts.Store.LoadAccess(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	policyIDs := map[string]string{}
+	for _, p := range d.Policies {
+		policyIDs[p.Name] = p.ID
+	}
+	type row struct {
+		store.Toolset
+		PolicyID string `json:"policyId"`
+	}
+	out := []row{}
+	for _, t := range d.Toolsets {
+		out = append(out, row{Toolset: t, PolicyID: policyIDs[store.ToolsetPolicyName(t.Name)]})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type toolsetInput struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Items       []string `json:"items"`
+}
+
+func (a *API) saveToolset(w http.ResponseWriter, r *http.Request, _ caller) {
+	var in toolsetInput
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	for _, item := range in.Items {
+		if !access.ValidToolsetItem(item) {
+			badRequest(w, fmt.Errorf("item %q must look like SERVER/TOOL (wildcards allowed) or mgw:skill/NAME", item))
+			return
+		}
+	}
+	if !validName(in.Name) {
+		badRequest(w, errors.New("name: use letters, digits, '.', '_' or '-' (up to 64)"))
+		return
+	}
+	id, err := a.opts.Store.SaveToolset(r.Context(), r.PathValue("id"), in.Name, in.Description, in.Items)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.accessChanged(r.Context())
+	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+}
+
+func (a *API) deleteToolset(w http.ResponseWriter, r *http.Request, _ caller) {
+	if err := a.opts.Store.DeleteToolset(r.Context(), r.PathValue("id")); err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.accessChanged(r.Context())
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func validName(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for i, c := range name {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || (i > 0 && (c == '.' || c == '_' || c == '-'))
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// --- groups ---
+
+func (a *API) listGroups(w http.ResponseWriter, r *http.Request, _ caller) {
+	d, err := a.opts.Store.LoadAccess(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if d.Groups == nil {
+		d.Groups = []store.Group{}
+	}
+	writeJSON(w, http.StatusOK, d.Groups)
+}
+
+type groupInput struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Members     []string `json:"members"` // user IDs
+}
+
+func (a *API) saveGroup(w http.ResponseWriter, r *http.Request, _ caller) {
+	var in groupInput
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if !validName(strings.ReplaceAll(in.Name, " ", "_")) {
+		badRequest(w, errors.New("name: use letters, digits, spaces, '.', '_' or '-' (up to 64)"))
+		return
+	}
+	if in.Members == nil {
+		in.Members = []string{}
+	}
+	id, err := a.opts.Store.SaveGroup(r.Context(), r.PathValue("id"), in.Name, in.Description, in.Members)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.accessChanged(r.Context())
+	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+}
+
+func (a *API) deleteGroup(w http.ResponseWriter, r *http.Request, _ caller) {
+	if err := a.opts.Store.DeleteGroup(r.Context(), r.PathValue("id")); err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.accessChanged(r.Context())
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- policies and attachments ---
+
+func (a *API) listPolicies(w http.ResponseWriter, r *http.Request, _ caller) {
+	d, err := a.opts.Store.LoadAccess(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d.Policies)
+}
+
+type policyInput struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Document    json.RawMessage `json:"document"`
+}
+
+func (a *API) savePolicy(w http.ResponseWriter, r *http.Request, _ caller) {
+	var in policyInput
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if !validName(in.Name) {
+		badRequest(w, errors.New("name: use letters, digits, '.', '_' or '-' (up to 64)"))
+		return
+	}
+	if err := access.Validate(in.Document); err != nil {
+		badRequest(w, err)
+		return
+	}
+	id, err := a.opts.Store.SavePolicy(r.Context(), r.PathValue("id"), in.Name, in.Description, in.Document)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.accessChanged(r.Context())
+	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+}
+
+func (a *API) deletePolicy(w http.ResponseWriter, r *http.Request, _ caller) {
+	if err := a.opts.Store.DeletePolicy(r.Context(), r.PathValue("id")); err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.accessChanged(r.Context())
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) listAttachments(w http.ResponseWriter, r *http.Request, _ caller) {
+	d, err := a.opts.Store.LoadAccess(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	type row struct {
+		PolicyID      string `json:"policyId"`
+		PrincipalType string `json:"principalType"`
+		PrincipalID   string `json:"principalId"`
+	}
+	out := []row{}
+	for _, at := range d.Attachments {
+		out = append(out, row(at))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type attachmentInput struct {
+	PolicyID      string `json:"policyId"`
+	PrincipalType string `json:"principalType"`
+	PrincipalID   string `json:"principalId"`
+	Attached      bool   `json:"attached"`
+}
+
+func (a *API) setAttachment(w http.ResponseWriter, r *http.Request, c caller) {
+	var in attachmentInput
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	// Attaching AdministratorAccess hands out full control; only root may do that.
+	if in.Attached && !c.user.IsRoot {
+		d, err := a.opts.Store.LoadAccess(r.Context())
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		for _, p := range d.Policies {
+			if p.ID == in.PolicyID && p.Name == "AdministratorAccess" {
+				writeError(w, http.StatusForbidden, "only root can grant AdministratorAccess")
+				return
+			}
+		}
+	}
+	err := a.opts.Store.SetAttachment(r.Context(), store.Attachment{PolicyID: in.PolicyID, PrincipalType: in.PrincipalType, PrincipalID: in.PrincipalID}, in.Attached)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.accessChanged(r.Context())
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- users ---
+
+type userView struct {
+	ID          string   `json:"id"`
+	Email       string   `json:"email"`
+	DisplayName string   `json:"displayName"`
+	Root        bool     `json:"root"`
+	Disabled    bool     `json:"disabled"`
+	Groups      []string `json:"groups"` // group IDs
+}
+
+func (a *API) listUsers(w http.ResponseWriter, r *http.Request, _ caller) {
+	users, err := a.opts.Store.ListUsers(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	d, err := a.opts.Store.LoadAccess(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	groups := map[string][]string{}
+	for _, g := range d.Groups {
+		for _, m := range g.Members {
+			groups[m] = append(groups[m], g.ID)
+		}
+	}
+	out := []userView{}
+	for _, u := range users {
+		out = append(out, userView{ID: u.ID, Email: u.Email, DisplayName: u.DisplayName, Root: u.IsRoot, Disabled: !u.Active(), Groups: append([]string{}, groups[u.ID]...)})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) addUser(w http.ResponseWriter, r *http.Request, _ caller) {
+	var in struct {
+		Email       string `json:"email"`
+		DisplayName string `json:"displayName"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if _, err := mail.ParseAddress(in.Email); err != nil || strings.ContainsAny(in.Email, "<> ") {
+		badRequest(w, errors.New("enter a plain e-mail address"))
+		return
+	}
+	u, err := a.opts.Store.CreateUser(r.Context(), in.Email, strings.TrimSpace(in.DisplayName))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.opts.Logger.Info("user added", "user", u.ID)
+	writeJSON(w, http.StatusOK, map[string]string{"id": u.ID})
+}
+
+func (a *API) updateUser(w http.ResponseWriter, r *http.Request, c caller) {
+	var in struct {
+		Disabled *bool `json:"disabled"`
+		Unlink   bool  `json:"unlinkSSO"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	if in.Disabled != nil {
+		if id == c.user.ID && *in.Disabled {
+			writeError(w, http.StatusConflict, "you cannot disable yourself")
+			return
+		}
+		if err := a.opts.Store.SetUserDisabled(r.Context(), id, *in.Disabled); err != nil {
+			a.fail(w, err)
+			return
+		}
+	}
+	if in.Unlink {
+		if err := a.opts.Store.UnlinkIdentities(r.Context(), id); err != nil {
+			a.fail(w, err)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// userAccess lists the shared tools a user may call, and why: the reverse lookup
+// "what can this person use?".
+func (a *API) userAccess(w http.ResponseWriter, r *http.Request, _ caller) {
+	id := r.PathValue("id")
+	type row struct {
+		Server    string   `json:"server"`
+		Tool      string   `json:"tool"`
+		AllowedBy []string `json:"allowedBy"`
+	}
+	out := []row{}
+	for srv, tools := range a.opts.Pool.Tools() {
+		for _, t := range tools {
+			d := a.opts.Rules.Explain(id, access.ActionCallTool, access.ToolResource(srv, t.Name))
+			if d.Allowed {
+				out = append(out, row{Server: srv, Tool: t.Name, AllowedBy: d.AllowedBy})
+			}
+		}
+	}
+	var perUser []string
+	for _, c := range a.opts.Pool.Configs() {
+		if c.PerUser() && a.opts.Rules.CanUseServer(id, c.Name) {
+			perUser = append(perUser, c.Name)
+		}
+	}
+	slices.SortFunc(out, func(x, y row) int { return strings.Compare(x.Server+"/"+x.Tool, y.Server+"/"+y.Tool) })
+	slices.Sort(perUser)
+	writeJSON(w, http.StatusOK, map[string]any{"tools": out, "perUserServers": perUser})
+}
+
+// toolAccess lists who may call a tool: the reverse lookup "who can use this?".
+func (a *API) toolAccess(w http.ResponseWriter, r *http.Request, _ caller) {
+	srv, tool := r.PathValue("server"), r.PathValue("tool")
+	users, err := a.opts.Store.ListUsers(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	type row struct {
+		ID        string   `json:"id"`
+		Email     string   `json:"email"`
+		AllowedBy []string `json:"allowedBy"`
+	}
+	out := []row{}
+	for _, u := range users {
+		if !u.Active() || u.IsRoot {
+			continue
+		}
+		var allowed bool
+		var by []string
+		if tool == upstream.ConnectTool {
+			allowed = a.opts.Rules.CanUseTool(u.ID, mcpproxy.Entry{Server: srv, Original: tool})
+		} else {
+			d := a.opts.Rules.Explain(u.ID, access.ActionCallTool, access.ToolResource(srv, tool))
+			allowed, by = d.Allowed, d.AllowedBy
+		}
+		if allowed {
+			out = append(out, row{ID: u.ID, Email: u.Email, AllowedBy: by})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// --- identity providers ---
+
+type providerView struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Issuer   string `json:"issuer"`
+	ClientID string `json:"clientId"`
+	Enabled  bool   `json:"enabled"`
+}
+
+func (a *API) listProviders(w http.ResponseWriter, r *http.Request, _ caller) {
+	ps, err := a.opts.Store.Providers(r.Context(), false)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	out := []providerView{}
+	for _, p := range ps {
+		out = append(out, providerView{ID: p.ID, Kind: p.Kind, Name: p.Name, Issuer: p.Issuer, ClientID: p.ClientID, Enabled: p.Enabled})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type providerInput struct {
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	Tenant       string `json:"tenant"`
+	Issuer       string `json:"issuer"`
+	ClientID     string `json:"clientId"`
+	ClientSecret string `json:"clientSecret"` // empty keeps the stored secret on update
+	Enabled      bool   `json:"enabled"`
+}
+
+func (a *API) saveProvider(w http.ResponseWriter, r *http.Request, _ caller) {
+	var in providerInput
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	issuer, err := webauth.IssuerFor(in.Kind, in.Tenant, in.Issuer, false)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	if strings.TrimSpace(in.Name) == "" || in.ClientID == "" {
+		badRequest(w, errors.New("name and client ID are required"))
+		return
+	}
+	pi := store.ProviderInput{Kind: in.Kind, Name: strings.TrimSpace(in.Name), Issuer: issuer, ClientID: in.ClientID, Enabled: in.Enabled}
+	if in.ClientSecret != "" {
+		pi.SealSecret = func(id string) []byte { return a.opts.SealProviderSecret(id, in.ClientSecret) }
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		if in.ClientSecret == "" {
+			badRequest(w, errors.New("client secret is required"))
+			return
+		}
+		p, err := a.opts.Store.CreateProvider(r.Context(), pi)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		id = p.ID
+	} else if err := a.opts.Store.UpdateProvider(r.Context(), id, pi); err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.opts.Logger.Info("identity provider saved", "provider", id)
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "redirectUri": a.opts.Auth.SSOCallbackURL()})
+}
+
+func (a *API) deleteProvider(w http.ResponseWriter, r *http.Request, _ caller) {
+	if err := a.opts.Store.DeleteProvider(r.Context(), r.PathValue("id")); err != nil {
+		a.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
