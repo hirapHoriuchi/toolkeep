@@ -34,6 +34,8 @@ const (
 	// events are not dropped silently, but a stuck database must not hang requests.
 	enqueueWait = 2 * time.Second
 	digestEvery = time.Minute
+	// maxCachedEmails bounds the user ID -> e-mail cache.
+	maxCachedEmails = 10000
 )
 
 // Event is what callers record.
@@ -140,9 +142,28 @@ func (r *Recorder) Run(ctx context.Context) {
 	digest := time.NewTicker(digestEvery)
 	defer digest.Stop()
 	var batch []store.AuditEvent
+	// emails fills in the address of events recorded with only a user ID (tool calls), so
+	// each row names its actor even after archiving. Only this goroutine uses it.
+	emails := map[string]string{}
 	flush := func(ctx context.Context) {
 		if len(batch) == 0 {
 			return
+		}
+		for i, ev := range batch {
+			if ev.ActorEmail != "" || ev.ActorID == nil {
+				continue
+			}
+			email, ok := emails[*ev.ActorID]
+			if !ok {
+				if u, err := r.store.UserByID(ctx, *ev.ActorID); err == nil {
+					email = u.Email
+				}
+				if len(emails) > maxCachedEmails {
+					clear(emails)
+				}
+				emails[*ev.ActorID] = email
+			}
+			batch[i].ActorEmail = email
 		}
 		if err := r.store.InsertAudit(ctx, batch); err != nil {
 			r.logger.Error("writing audit events failed; retrying", "events", len(batch), "err", err)
