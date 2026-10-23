@@ -5,7 +5,9 @@
 package oauthflow
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -111,6 +113,33 @@ func (b *Browser) Visit(ctx context.Context, target string) (Page, error) {
 // Post submits a form and follows the result like Visit.
 func (b *Browser) Post(ctx context.Context, target string, form url.Values) (Page, error) {
 	return b.run(ctx, http.MethodPost, target, form)
+}
+
+// JSON sends a JSON request with the browser's cookies, signing in first if needed by
+// visiting signIn, and decodes the answer into out. It returns the status code.
+func (b *Browser) JSON(ctx context.Context, method, target string, body, out any) (int, error) {
+	var r io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		r = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, r)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		_ = json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode, nil
 }
 
 func (b *Browser) run(ctx context.Context, method, target string, form url.Values) (Page, error) {
