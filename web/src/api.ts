@@ -99,6 +99,18 @@ export interface Provider {
   enabled: boolean;
 }
 
+export interface AuditEvent {
+  id: number;
+  at: string;
+  actorId?: string;
+  actorEmail: string;
+  action: string;
+  target: string;
+  outcome: "ok" | "denied" | "failed";
+  remote: string;
+  details: unknown;
+}
+
 /** Directory holds the names every admin page may show, whatever its permissions. */
 export interface Directory {
   users: Pick<User, "id" | "email" | "root" | "disabled">[];
@@ -176,6 +188,12 @@ export const api = {
     call<{ id: string; email: string; allowedBy: string[] | null }[]>(
       "GET",
       "/tool-access/" + enc(server) + "/" + enc(tool),
+    ),
+
+  audit: (f: { q: string; action: string; outcome: string; before?: number }) =>
+    call<{ events: AuditEvent[]; more: boolean }>(
+      "GET",
+      `/audit?q=${enc(f.q)}&action=${enc(f.action)}&outcome=${enc(f.outcome)}&before=${f.before ?? 0}`,
     ),
 
   providers: () => call<Provider[]>("GET", "/providers"),
