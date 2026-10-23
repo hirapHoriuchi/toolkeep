@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"drawbridge/internal/secret"
 )
 
 const envPrefix = "DRAWBRIDGE_"
@@ -29,6 +32,16 @@ type Config struct {
 	LogLevel        slog.Level    // DRAWBRIDGE_LOG_LEVEL (debug|info|warn|error)
 	UpstreamsFile   string        // DRAWBRIDGE_UPSTREAMS_FILE (optional JSON file of upstream servers)
 	UpstreamRefresh time.Duration // DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL
+	// PublicURL is how users and MCP clients reach the gateway, e.g. https://mcp.example.com.
+	// It is the OAuth issuer and the base of every redirect (DRAWBRIDGE_PUBLIC_URL, required).
+	PublicURL *url.URL
+	// EncryptionKey seals secrets stored in the database (DRAWBRIDGE_ENCRYPTION_KEY,
+	// required, 32 random bytes in base64).
+	EncryptionKey []byte
+	// SMTPURL sends e-mail, e.g. smtp://user:pass@mail.example.com:587 (DRAWBRIDGE_SMTP_URL).
+	// smtps:// uses implicit TLS; smtp:// requires STARTTLS unless the host is local.
+	SMTPURL  *url.URL
+	SMTPFrom string // DRAWBRIDGE_SMTP_FROM, the sender address
 }
 
 // Load reads the configuration from the process environment.
@@ -47,6 +60,7 @@ func load(getenv func(string) string) (Config, error) {
 		LogLevel:        slog.LevelInfo,
 		UpstreamsFile:   get("UPSTREAMS_FILE"),
 		UpstreamRefresh: DefaultUpstreamRefresh,
+		SMTPFrom:        get("SMTP_FROM"),
 	}
 
 	var errs []error
@@ -78,6 +92,31 @@ func load(getenv func(string) string) (Config, error) {
 		}
 		*d.dst = parsed
 	}
+	if v := get("PUBLIC_URL"); v == "" {
+		errs = append(errs, missing("PUBLIC_URL"))
+	} else if u, err := parsePublicURL(v); err != nil {
+		errs = append(errs, fmt.Errorf("%sPUBLIC_URL: %w", envPrefix, err))
+	} else {
+		cfg.PublicURL = u
+	}
+	if v := get("ENCRYPTION_KEY"); v == "" {
+		errs = append(errs, missing("ENCRYPTION_KEY"))
+	} else if key, err := secret.ParseKey(v); err != nil {
+		errs = append(errs, fmt.Errorf("%sENCRYPTION_KEY: %w", envPrefix, err))
+	} else {
+		cfg.EncryptionKey = key
+	}
+	if v := get("SMTP_URL"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "smtp" && u.Scheme != "smtps") || u.Hostname() == "" {
+			errs = append(errs, fmt.Errorf("%sSMTP_URL: want smtp://host:port or smtps://host:port", envPrefix))
+		} else {
+			cfg.SMTPURL = u
+		}
+		if cfg.SMTPFrom == "" {
+			errs = append(errs, fmt.Errorf("%sSMTP_FROM is required when %sSMTP_URL is set", envPrefix, envPrefix))
+		}
+	}
 	if v := get("LOG_LEVEL"); v != "" {
 		if err := cfg.LogLevel.UnmarshalText([]byte(v)); err != nil {
 			errs = append(errs, fmt.Errorf("%sLOG_LEVEL: %w", envPrefix, err))
@@ -108,6 +147,20 @@ func healthcheckAddr(listen string) (string, error) {
 		host = "::1"
 	}
 	return net.JoinHostPort(host, port), nil
+}
+
+// parsePublicURL accepts an absolute http(s) URL without query or fragment and strips
+// any trailing slash, so paths can be appended directly.
+func parsePublicURL(v string) (*url.URL, error) {
+	u, err := url.Parse(v)
+	if err != nil {
+		return nil, err
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("want an absolute URL like https://mcp.example.com")
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	return u, nil
 }
 
 func missing(key string) error {

@@ -7,17 +7,33 @@ import (
 	"time"
 )
 
+// dummyKey is a valid all-zero encryption key, for tests only.
+const dummyKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+// required holds the settings without defaults.
+var required = map[string]string{
+	"DRAWBRIDGE_DATABASE_URL":   "postgres://x",
+	"DRAWBRIDGE_CACHE_URL":      "redis://y",
+	"DRAWBRIDGE_PUBLIC_URL":     "https://gw.example.com/",
+	"DRAWBRIDGE_ENCRYPTION_KEY": dummyKey,
+}
+
 func envFrom(m map[string]string) func(string) string {
-	return func(k string) string { return m[k] }
+	return func(k string) string {
+		if v, ok := m[k]; ok {
+			return v
+		}
+		return required[k]
+	}
 }
 
 func TestLoadDefaults(t *testing.T) {
-	cfg, err := load(envFrom(map[string]string{
-		"DRAWBRIDGE_DATABASE_URL": "postgres://x",
-		"DRAWBRIDGE_CACHE_URL":    "redis://y",
-	}))
+	cfg, err := load(envFrom(nil))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.PublicURL.String() != "https://gw.example.com" {
+		t.Errorf("public URL %q, want trailing slash stripped", cfg.PublicURL)
 	}
 	if cfg.ListenAddr != DefaultListenAddr || cfg.ShutdownTimeout != DefaultShutdownTimeout || cfg.LogLevel != slog.LevelInfo {
 		t.Errorf("unexpected defaults: %+v", cfg)
@@ -68,6 +84,11 @@ func TestHealthcheckAddr(t *testing.T) {
 
 func TestLoadReportsAllErrors(t *testing.T) {
 	_, err := load(envFrom(map[string]string{
+		"DRAWBRIDGE_DATABASE_URL":              "",
+		"DRAWBRIDGE_CACHE_URL":                 "",
+		"DRAWBRIDGE_PUBLIC_URL":                "mcp.example.com",
+		"DRAWBRIDGE_ENCRYPTION_KEY":            "short",
+		"DRAWBRIDGE_SMTP_URL":                  "http://mail.example.com",
 		"DRAWBRIDGE_SHUTDOWN_TIMEOUT":          "-1s",
 		"DRAWBRIDGE_LOG_LEVEL":                 "loud",
 		"DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL": "often",
@@ -75,9 +96,22 @@ func TestLoadReportsAllErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, want := range []string{"DATABASE_URL", "CACHE_URL", "SHUTDOWN_TIMEOUT", "LOG_LEVEL", "UPSTREAM_REFRESH_INTERVAL"} {
+	for _, want := range []string{"DATABASE_URL", "CACHE_URL", "PUBLIC_URL", "ENCRYPTION_KEY", "SMTP_URL", "SMTP_FROM", "SHUTDOWN_TIMEOUT", "LOG_LEVEL", "UPSTREAM_REFRESH_INTERVAL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}
+	}
+}
+
+func TestLoadSMTP(t *testing.T) {
+	cfg, err := load(envFrom(map[string]string{
+		"DRAWBRIDGE_SMTP_URL":  "smtps://user:dummy@mail.example.com:465",
+		"DRAWBRIDGE_SMTP_FROM": "drawbridge@example.com",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPURL.Hostname() != "mail.example.com" || cfg.SMTPFrom != "drawbridge@example.com" {
+		t.Errorf("smtp settings %+v", cfg)
 	}
 }
