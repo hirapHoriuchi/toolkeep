@@ -19,6 +19,9 @@ func Open(ctx context.Context, url string) (*Cache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cache: %w", err)
 	}
+	// Without this, go-redis ignores context deadlines for socket I/O and waits for its own
+	// read timeout instead, so a hung server would stall callers such as /readyz.
+	opts.ContextTimeoutEnabled = true
 	client := redis.NewClient(opts)
 	if err := client.Ping(ctx).Err(); err != nil {
 		client.Close()
