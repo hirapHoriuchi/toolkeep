@@ -28,11 +28,6 @@ docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy
 
 Images are published for `linux/amd64` and `linux/arm64`.
 
-## Documentation
-
-- [Requirements](docs/requirements/README.md) (Japanese)
-- [Implementation plan](docs/plan/implementation-plan.md) (Japanese)
-
 ## License
 
 [Apache-2.0](LICENSE)
