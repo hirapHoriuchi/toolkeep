@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,96 @@ type ServerConfig struct {
 	// SecretHeaders maps a header name to the environment variable holding its value,
 	// so credentials never live in the config file.
 	SecretHeaders map[string]string `json:"secretHeaders,omitempty"`
+	// Auth selects how the gateway authenticates to the server beyond fixed headers.
+	Auth AuthConfig `json:"auth,omitzero"`
+}
+
+// Upstream authentication types.
+const (
+	// AuthNone uses only the fixed headers above, shared by everyone.
+	AuthNone = ""
+	// AuthOAuthUser makes each user connect their own account with OAuth.
+	AuthOAuthUser = "oauth_user"
+	// AuthOAuthClient uses one OAuth client-credentials token, shared by everyone.
+	AuthOAuthClient = "oauth_client"
+	// AuthUserHeaders makes each user enter their own values for the listed headers,
+	// e.g. a personal API key.
+	AuthUserHeaders = "user_headers"
+)
+
+// AuthConfig configures upstream authentication.
+type AuthConfig struct {
+	Type string `json:"type,omitempty"`
+	// ClientID and ClientSecretEnv name a client registered at the upstream's
+	// authorization server. For oauth_user they are optional: without them the gateway
+	// registers itself dynamically. For oauth_client they are required.
+	ClientID        string   `json:"clientId,omitempty"`
+	ClientSecretEnv string   `json:"clientSecretEnv,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
+	// AuthorizationServer overrides discovery through the server's protected-resource
+	// metadata with an issuer URL.
+	AuthorizationServer string `json:"authorizationServer,omitempty"`
+	// Fields lists the headers each user fills in, for user_headers.
+	Fields []HeaderField `json:"fields,omitempty"`
+}
+
+// HeaderField is a header a user provides for themselves.
+type HeaderField struct {
+	Header string `json:"header"`
+	Label  string `json:"label,omitempty"`
+	// Secret hides the stored value in the user's settings page.
+	Secret bool `json:"secret,omitempty"`
+}
+
+// PerUser reports whether each user supplies their own credential.
+func (s ServerConfig) PerUser() bool {
+	return s.Auth.Type == AuthOAuthUser || s.Auth.Type == AuthUserHeaders
+}
+
+// ClientSecret returns the configured OAuth client secret, if any.
+func (a AuthConfig) ClientSecret() string {
+	if a.ClientSecretEnv == "" {
+		return ""
+	}
+	return os.Getenv(a.ClientSecretEnv)
+}
+
+// headerNamePattern accepts HTTP header names users may set (RFC 9110 tokens).
+var headerNamePattern = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+
+// Headers that would let a user break the connection or impersonate the gateway.
+var reservedHeaders = map[string]bool{
+	"host": true, "content-length": true, "content-type": true, "transfer-encoding": true,
+	"connection": true, "mcp-session-id": true, "mcp-protocol-version": true, "accept": true,
+}
+
+func (a AuthConfig) validate() error {
+	var errs []error
+	switch a.Type {
+	case AuthNone, AuthOAuthUser:
+	case AuthOAuthClient:
+		if a.ClientID == "" || a.ClientSecret() == "" {
+			errs = append(errs, errors.New("auth: oauth_client needs clientId and clientSecretEnv (set)"))
+		}
+	case AuthUserHeaders:
+		if len(a.Fields) == 0 {
+			errs = append(errs, errors.New("auth: user_headers needs at least one field"))
+		}
+		for _, f := range a.Fields {
+			if !headerNamePattern.MatchString(f.Header) || reservedHeaders[strings.ToLower(f.Header)] {
+				errs = append(errs, fmt.Errorf("auth: field header %q is not allowed", f.Header))
+			}
+		}
+	default:
+		errs = append(errs, fmt.Errorf("auth: unknown type %q (use oauth_user, oauth_client or user_headers)", a.Type))
+	}
+	if a.ClientSecretEnv != "" && a.ClientSecret() == "" {
+		errs = append(errs, fmt.Errorf("auth: environment variable %s is not set", a.ClientSecretEnv))
+	}
+	if a.AuthorizationServer != "" && !strings.HasPrefix(a.AuthorizationServer, "https://") && !strings.HasPrefix(a.AuthorizationServer, "http://") {
+		errs = append(errs, errors.New("auth: authorizationServer must be an http(s) URL"))
+	}
+	return errors.Join(errs...)
 }
 
 // Duration is a time.Duration that reads from JSON strings such as "30s".
@@ -96,6 +187,9 @@ func Validate(servers []ServerConfig) error {
 		}
 		if s.Timeout < 0 {
 			errs = append(errs, fmt.Errorf("%s: timeout must be positive", where))
+		}
+		if err := s.Auth.validate(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", where, err))
 		}
 		for header, env := range s.SecretHeaders {
 			if os.Getenv(env) == "" {

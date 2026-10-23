@@ -77,3 +77,33 @@ func TestLoadFileRejectsBadDuration(t *testing.T) {
 		t.Error("expected error for numeric timeout")
 	}
 }
+
+func TestValidateAuth(t *testing.T) {
+	t.Setenv("TEST_CLIENT_SECRET", "dummy-secret")
+	good := []AuthConfig{
+		{},
+		{Type: AuthOAuthUser},
+		{Type: AuthOAuthUser, ClientID: "id", ClientSecretEnv: "TEST_CLIENT_SECRET", Scopes: []string{"read"}},
+		{Type: AuthOAuthClient, ClientID: "id", ClientSecretEnv: "TEST_CLIENT_SECRET"},
+		{Type: AuthUserHeaders, Fields: []HeaderField{{Header: "X-Api-Key", Secret: true}}},
+	}
+	for _, a := range good {
+		if err := Validate([]ServerConfig{{Name: "a", URL: "https://a.test", Auth: a}}); err != nil {
+			t.Errorf("%+v rejected: %v", a, err)
+		}
+	}
+	bad := map[string]AuthConfig{
+		"unknown type":      {Type: "magic"},
+		"client no secret":  {Type: AuthOAuthClient, ClientID: "id"},
+		"headers no fields": {Type: AuthUserHeaders},
+		"reserved header":   {Type: AuthUserHeaders, Fields: []HeaderField{{Header: "Host"}}},
+		"invalid header":    {Type: AuthUserHeaders, Fields: []HeaderField{{Header: "Bad Header"}}},
+		"unset secret env":  {Type: AuthOAuthUser, ClientSecretEnv: "TEST_UNSET_SECRET"},
+		"bad issuer":        {Type: AuthOAuthUser, AuthorizationServer: "ftp://x"},
+	}
+	for name, a := range bad {
+		if err := Validate([]ServerConfig{{Name: "a", URL: "https://a.test", Auth: a}}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
