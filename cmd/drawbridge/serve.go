@@ -10,6 +10,7 @@ import (
 	"drawbridge/internal/access"
 	"drawbridge/internal/admin"
 	"drawbridge/internal/adminui"
+	"drawbridge/internal/audit"
 	"drawbridge/internal/cache"
 	"drawbridge/internal/config"
 	"drawbridge/internal/connections"
@@ -29,6 +30,7 @@ import (
 const (
 	cleanupInterval  = 10 * time.Minute
 	evictionInterval = 5 * time.Minute
+	archiveInterval  = 24 * time.Hour
 	outboundTimeout  = 15 * time.Second
 )
 
@@ -70,11 +72,29 @@ func runServe(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The recorder flushes on shutdown, so it gets a context of its own that ends only
+	// after the HTTP server has stopped (see the end of this function).
+	auditCtx, stopAudit := context.WithCancel(context.WithoutCancel(ctx))
+	recorder := audit.NewRecorder(db, mailer, logger)
+	auditDone := make(chan struct{})
+	go func() { recorder.Run(auditCtx); close(auditDone) }()
+	defer func() { stopAudit(); <-auditDone }()
+	archiver := &audit.Archiver{Store: db, Dir: cfg.AuditDir, Retention: cfg.AuditRetention, Logger: logger}
+	go func() {
+		archive := func() {
+			if err := archiver.RunOnce(ctx); err != nil {
+				logger.Error("archiving old audit events failed; they stay in the database", "err", err)
+			}
+		}
+		archive()
+		every(ctx, archiveInterval, archive)
+	}()
 	// Outbound requests to identity providers honour HTTPS_PROXY/NO_PROXY.
 	outbound := &http.Client{Timeout: outboundTimeout, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}
 
 	web, err := webauth.New(webauth.Options{
 		Store: db, Box: box, Mailer: mailer, UI: pages, PublicURL: cfg.PublicURL, Logger: logger, HTTPClient: outbound,
+		Audit: recorder,
 	})
 	if err != nil {
 		return err
@@ -84,6 +104,7 @@ func runServe(ctx context.Context) error {
 	}
 	oauth := oauthserver.New(oauthserver.Options{
 		Store: db, UI: pages, Auth: web, PublicURL: cfg.PublicURL, MCPPath: server.MCPPath, Logger: logger,
+		Audit: recorder,
 	})
 
 	var upstreams []upstream.ServerConfig
@@ -96,6 +117,7 @@ func runServe(ctx context.Context) error {
 	conns := connections.New(connections.Options{
 		Store: db, Box: box, Auth: web, UI: pages, PublicURL: cfg.PublicURL,
 		MCPURL: cfg.PublicURL.String() + server.MCPPath, Logger: logger, HTTPClient: outbound,
+		Audit: recorder,
 	})
 	pool := upstream.NewPool(nil, impl, conns, logger)
 	defer pool.Close()
@@ -116,6 +138,7 @@ func runServe(ctx context.Context) error {
 		ConnectURL: conns.ConnectURL, Logger: logger,
 		UserCatalog:   func(id string) mcpproxy.Catalog { return mcpproxy.BuildCatalog(pool.UserTools(id), logger) },
 		OnNewIdentity: pool.RefreshUser,
+		Audit:         recorder,
 	})
 	pool.OnUserToolsChanged(gw.Resync)
 	// The settings page lists the per-user servers a user may use at least one tool of.
@@ -150,7 +173,7 @@ func runServe(ctx context.Context) error {
 	conns.Routes(mux)
 	mux.Handle("/api/admin/", admin.New(admin.Options{
 		Store: db, Box: box, Auth: web, Rules: rules, Registry: registry, Pool: pool, Cache: kv, Logger: logger,
-		SealProviderSecret: web.SealProviderSecret,
+		SealProviderSecret: web.SealProviderSecret, Audit: recorder,
 	}))
 	mux.Handle("GET /admin/", adminui.Handler())
 	mux.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
