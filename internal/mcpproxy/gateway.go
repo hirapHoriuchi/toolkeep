@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"drawbridge/internal/audit"
+	"drawbridge/internal/skills"
 	"drawbridge/internal/upstream"
 )
 
@@ -58,6 +59,9 @@ type Options struct {
 	UserCatalog func(identity string) Catalog
 	// OnNewIdentity runs when an identity first connects, e.g. to fetch its own tool lists.
 	OnNewIdentity func(identity string)
+	// Skills are served to identities that CanUseSkill allows; nil serves none.
+	Skills      *skills.Catalog
+	CanUseSkill func(identity, name string) bool
 	// Audit records every tool call (without its arguments); nil records nothing.
 	Audit  *audit.Recorder
 	Logger *slog.Logger
@@ -109,14 +113,7 @@ func (g *Gateway) serverFor(r *http.Request) *mcp.Server {
 	g.mu.Lock()
 	s, ok := g.servers[id]
 	if !ok {
-		s = &identityServer{
-			srv: mcp.NewServer(g.opts.Implementation, &mcp.ServerOptions{
-				Logger: g.opts.Logger,
-				// Advertise tools even while the list is empty, so clients listen for changes.
-				Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
-			}),
-			exposed: map[string][sha256.Size]byte{},
-		}
+		s = &identityServer{srv: g.newServer(id), exposed: map[string][sha256.Size]byte{}}
 		g.servers[id] = s
 	}
 	// Touch under g.mu so EvictIdle cannot remove a server that is being handed out.
@@ -129,6 +126,26 @@ func (g *Gateway) serverFor(r *http.Request) *mcp.Server {
 		}
 	}
 	return s.srv
+}
+
+// newServer creates an identity's MCP server, with the Agent Skills it may use.
+func (g *Gateway) newServer(id string) *mcp.Server {
+	// Advertise tools even while the list is empty, so clients listen for changes.
+	caps := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}}
+	if g.opts.Skills != nil {
+		skills.Capabilities(caps)
+	}
+	srv := mcp.NewServer(g.opts.Implementation, &mcp.ServerOptions{Logger: g.opts.Logger, Capabilities: caps})
+	if g.opts.Skills != nil {
+		allowed := func(name string) bool { return g.opts.CanUseSkill != nil && g.opts.CanUseSkill(id, name) }
+		onRead := func(uri string) {
+			g.opts.Audit.Record(audit.Event{ActorID: id, Action: "skill.read", Target: uri})
+		}
+		if err := skills.Install(srv, g.opts.Skills, allowed, onRead); err != nil {
+			g.opts.Logger.Error("serving skills failed", "err", err)
+		}
+	}
+	return srv
 }
 
 // SetCatalog replaces the set of available tools and updates every identity's server.
