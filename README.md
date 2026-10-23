@@ -1,32 +1,93 @@
 # Drawbridge
 
-An MCP gateway with IAM-style access control. Users connect one URL from their MCP client, sign in once with your company SSO, and see only the MCP servers, tools and skills they are allowed to use.
+An MCP gateway with IAM-style access control. People add **one URL** to their MCP
+client, sign in **once** with your company's single sign-on, and see only the MCP
+servers, tools and Agent Skills they are allowed to use. Engineers manage everything
+else: upstream servers, groups, tool sets and policies.
 
-> **Status:** early development (milestone M0). Not ready for production.
+```
+Claude Code / Claude Desktop / any MCP client
+        │  one URL, one OAuth sign-in (your SSO)
+        ▼
+   ┌──────────────────────────── Drawbridge ────────────────────────────┐
+   │ OAuth 2.1 server · per-user tool lists · policies · audit log      │
+   └──────┬───────────────────────┬────────────────────────┬────────────┘
+          ▼                       ▼                        ▼
+   shared server            per-user OAuth server     per-user API key server
+   (fixed headers or        (each user connects       (each user enters
+    client credentials)      their own account)        their own key)
+```
+
+## Why
+
+- **One connection.** Users never copy API keys or tokens. The gateway is an OAuth
+  authorization server that MCP clients discover on their own; sign-in goes through
+  Google, Microsoft Entra ID or any OpenID Connect provider.
+- **Fine-grained, explainable access.** Groups (who) × tool sets (what) × policies
+  (Allow / Deny, Deny wins) decide every tool and skill. A matrix view grants tool sets
+  to groups with one click; reverse lookups answer "what can Ann use?" and "who can call
+  this tool?". Permission changes reach connected clients immediately through
+  `notifications/tools/list_changed`.
+- **Per-user upstream credentials.** For servers such as Notion that need each person's
+  own account, users connect once when they first need it (the tool answers with a
+  link) and can disconnect themselves. Personal API keys work the same way.
+- **Users never see the admin console.** Only people with administrative policies do.
+- **Audit log.** Sign-ins, tool calls (never their arguments), connections and every
+  administrative change, kept in the database for a year and then archived to files.
+- **Agent Skills** over the MCP Skills extension, granted by the same policies.
+- **Built for hundreds of concurrent sessions.** Gateway overhead is under a
+  millisecond at 1,000 sessions and 1,000 calls per second (p99 0.8 ms in our load
+  test).
 
 ## Quick start
 
-Requires Docker with Compose. Nothing else needs to be installed on the host.
+You need Docker with Compose. Images are published for `linux/amd64` and `linux/arm64`.
 
 ```sh
-cp deploy/.env.example deploy/.env   # then set POSTGRES_PASSWORD
+cp deploy/.env.example deploy/.env
+# set DRAWBRIDGE_PUBLIC_URL, DRAWBRIDGE_ENCRYPTION_KEY (openssl rand -base64 32),
+# POSTGRES_PASSWORD and the SMTP settings
 docker compose -f deploy/compose.yml up -d
-curl http://localhost:8080/readyz
+docker compose -f deploy/compose.yml logs drawbridge | grep "setup required"
 ```
+
+Open `https://<your gateway>/setup`, enter the one-time token from the log, and create
+the root account. Then follow [Getting started](docs/getting-started.md) to add single
+sign-on, users, upstream servers and access rules.
+
+Users connect with:
+
+```sh
+claude mcp add --transport http drawbridge https://<your gateway>/mcp
+```
+
+Claude Desktop connects through [mcp-remote](https://www.npmjs.com/package/mcp-remote);
+the gateway's `/connections` page shows the exact configuration.
+
+## Documentation
+
+- [Getting started](docs/getting-started.md): first run, SSO, users, servers, access, clients
+- [Configuration](docs/configuration.md): environment variables, the upstream servers file, skills
+- [Access control](docs/access-control.md): groups, tool sets, policies, administrators
+- [Architecture](docs/architecture.md): how requests, sign-in and credentials flow
+- [Operations](docs/operations.md): TLS, backups and the encryption key, audit archives, upgrades, recovery
+- [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## Development
 
-Everything builds and runs in containers:
+Everything builds and runs in containers; nothing but Docker is needed on the host.
 
 ```sh
-# run the gateway from source
-docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env up --build
-
-# run the tests (with PostgreSQL and Valkey)
-docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm test
+DC="docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env"
+$DC up -d --build --wait   # gateway from source, fake upstreams, fake IdP, mail catcher
+sh deploy/dev-seed.sh      # dummy root, users, identity provider and access rules
+$DC run --rm test          # unit and integration tests (PostgreSQL, Valkey)
+$DC run --rm e2e           # end-to-end tests against the running stack
+$DC run --rm load          # load test
 ```
 
-Images are published for `linux/amd64` and `linux/arm64`.
+All development credentials are dummies and every test service connects to nothing
+outside the stack.
 
 ## License
 
