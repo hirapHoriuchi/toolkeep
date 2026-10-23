@@ -23,6 +23,7 @@ commands:
   root         create the root account without the setup page
   users        manage users (run "drawbridge users" for details)
   providers    manage single sign-on identity providers
+  access       apply, export and check access rules (groups, tool sets, policies)
   healthcheck  exit 0 if the local gateway answers /healthz (for container health checks)
   version      print the version`
 
@@ -48,6 +49,8 @@ func main() {
 		err = runRoot(ctx, os.Args[2:])
 	case "users":
 		err = runUsers(ctx, os.Args[2:])
+	case "access":
+		err = runAccess(ctx, os.Args[2:])
 	case "providers":
 		err = runProviders(ctx, os.Args[2:])
 	case "healthcheck":

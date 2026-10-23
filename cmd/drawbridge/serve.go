@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"drawbridge/internal/access"
 	"drawbridge/internal/cache"
 	"drawbridge/internal/config"
 	"drawbridge/internal/mcpproxy"
@@ -91,7 +92,17 @@ func runServe(ctx context.Context) error {
 	pool := upstream.NewPool(upstreams, impl, logger)
 	defer pool.Close()
 
-	gw := mcpproxy.New(mcpproxy.Options{Implementation: impl, Caller: pool, Identity: oauthserver.Identity, Logger: logger})
+	rules := access.NewEngine(db, logger)
+	if err := rules.Reload(ctx); err != nil {
+		return err
+	}
+	gw := mcpproxy.New(mcpproxy.Options{
+		Implementation: impl, Caller: pool, Authorizer: rules, Identity: oauthserver.Identity, Logger: logger,
+	})
+	// Re-evaluate every connected user when the rules change; clients are told through
+	// notifications/tools/list_changed.
+	rules.OnChange(gw.ResyncAll)
+	go rules.Watch(ctx, kv.Subscribe(ctx, access.ChangeChannel))
 	go pool.Run(ctx, cfg.UpstreamRefresh)
 	go func() {
 		for {
