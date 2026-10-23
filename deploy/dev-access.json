@@ -1,0 +1,27 @@
+{
+  "groups": [
+    { "name": "developers", "description": "Dummy group: every fake tool", "members": ["user@example.com"] },
+    { "name": "limited", "description": "Dummy group: the echo tool only", "members": ["limited@example.com"] }
+  ],
+  "toolsets": [
+    { "name": "echo-only", "items": ["fake/echo"] }
+  ],
+  "policies": [
+    {
+      "name": "FakeTools",
+      "document": { "statements": [
+        { "effect": "Allow", "actions": ["mcp:CallTool"], "resources": ["mgw:server/fake"] }
+      ] }
+    },
+    {
+      "name": "EchoOnly",
+      "document": { "statements": [
+        { "effect": "Allow", "actions": ["mcp:CallTool"], "resources": ["mgw:toolset/echo-only"] }
+      ] }
+    }
+  ],
+  "attachments": [
+    { "policy": "FakeTools", "group": "developers" },
+    { "policy": "EchoOnly", "group": "limited" }
+  ]
+}
