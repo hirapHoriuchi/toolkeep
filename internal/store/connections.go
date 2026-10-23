@@ -27,14 +27,21 @@ type Connection struct {
 
 const connectionColumns = `user_id, server, kind, secret, revision, expires_at, updated_at`
 
-// SaveConnection stores or replaces a user's credential for a server.
-func (s *Store) SaveConnection(ctx context.Context, c Connection) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO upstream_connections (user_id, server, kind, secret, expires_at) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (user_id, server) DO UPDATE SET kind = EXCLUDED.kind, secret = EXCLUDED.secret,
-			expires_at = EXCLUDED.expires_at, revision = upstream_connections.revision + 1, updated_at = now()`,
-		c.UserID, c.Server, c.Kind, c.Secret, c.ExpiresAt)
-	return err
+// SaveConnection stores or replaces a user's credential for a server. generation is the
+// server's generation the credential was obtained under; ErrStaleServer means the
+// server's settings changed meanwhile.
+func (s *Store) SaveConnection(ctx context.Context, c Connection, generation int64) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := checkGeneration(ctx, tx, c.Server, generation); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO upstream_connections (user_id, server, kind, secret, expires_at) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (user_id, server) DO UPDATE SET kind = EXCLUDED.kind, secret = EXCLUDED.secret,
+				expires_at = EXCLUDED.expires_at, revision = upstream_connections.revision + 1, updated_at = now()`,
+			c.UserID, c.Server, c.Kind, c.Secret, c.ExpiresAt)
+		return err
+	})
 }
 
 // Connection returns a user's credential for a server.
@@ -119,12 +126,20 @@ func (s *Store) UpstreamClient(ctx context.Context, server, issuer string) (Upst
 	return one[UpstreamClient](rows, err)
 }
 
-// SaveUpstreamClient stores a registration, keeping an existing one if two replicas
-// registered at the same time. It returns the registration in effect.
-func (s *Store) SaveUpstreamClient(ctx context.Context, c UpstreamClient) (UpstreamClient, error) {
-	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO upstream_oauth_clients (server, issuer, client_id, client_secret) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (server, issuer) DO NOTHING`, c.Server, c.Issuer, c.ClientID, c.ClientSecret); err != nil {
+// SaveUpstreamClient stores a registration made under the server's generation,
+// keeping an existing one if two replicas registered at the same time. It returns the
+// registration in effect.
+func (s *Store) SaveUpstreamClient(ctx context.Context, c UpstreamClient, generation int64) (UpstreamClient, error) {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := checkGeneration(ctx, tx, c.Server, generation); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO upstream_oauth_clients (server, issuer, client_id, client_secret) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (server, issuer) DO NOTHING`, c.Server, c.Issuer, c.ClientID, c.ClientSecret)
+		return err
+	})
+	if err != nil {
 		return UpstreamClient{}, err
 	}
 	return s.UpstreamClient(ctx, c.Server, c.Issuer)
