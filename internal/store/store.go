@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -19,13 +20,19 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+// connectTimeout bounds the first connection check, so a server that accepts TCP but never
+// completes the handshake fails startup instead of hanging it.
+const connectTimeout = 10 * time.Second
+
 // Open connects to PostgreSQL and verifies the connection.
 func Open(ctx context.Context, url string) (*Store, error) {
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}
-	if err := pool.Ping(ctx); err != nil {
+	pingCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	if err := pool.Ping(pingCtx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("database: %w", err)
 	}
