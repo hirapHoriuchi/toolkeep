@@ -198,3 +198,35 @@ func TestSlowConnectDoesNotBlockShortCalls(t *testing.T) {
 		t.Errorf("call waited %v behind the slow connect", elapsed)
 	}
 }
+
+type userCreds struct{}
+
+func (userCreds) Header(_ context.Context, identity, _ string) (Credential, error) {
+	if identity != "ann" {
+		return Credential{}, ErrNotConnected
+	}
+	return Credential{Header: http.Header{"Authorization": {"Bearer dummy-token"}}}, nil
+}
+
+func (userCreds) Rejected(context.Context, string, string, int64) {}
+
+// A per-user server added or changed later fetches the lists of users already known,
+// instead of leaving them on the connect placeholder.
+func TestPoolRefreshesKnownUsersOnNewServers(t *testing.T) {
+	url := startFake(t, "dummy-token")
+	p := NewPool(nil, impl, userCreds{}, discard)
+	defer p.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Run(ctx, time.Hour)
+	p.RefreshUser("ann")
+
+	p.SetServers([]ServerConfig{{Name: "mine", URL: url, Auth: AuthConfig{Type: AuthUserHeaders, Fields: []HeaderField{{Header: "Authorization"}}}}})
+	deadline := time.Now().Add(5 * time.Second)
+	for len(p.UserTools("ann")["mine"]) != 4 {
+		if time.Now().After(deadline) {
+			t.Fatalf("user tools = %v", p.UserTools("ann")["mine"])
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

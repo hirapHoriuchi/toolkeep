@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -48,6 +49,9 @@ type Pool struct {
 	interval  time.Duration
 	tools     map[string][]*mcp.Tool            // shared servers
 	userTools map[string]map[string][]*mcp.Tool // per-user server -> identity -> tools
+	// identities are the users whose per-user lists were asked for, so servers added or
+	// changed later fetch theirs too.
+	identities map[string]struct{}
 
 	changed     chan struct{} // signalled (coalesced) when a shared tool list changes
 	userChanged func(identity string)
@@ -69,11 +73,12 @@ func NewPool(cfgs []ServerConfig, impl *mcp.Implementation, creds Credentials, l
 			IdleConnTimeout:     idleConnTimeout,
 			ForceAttemptHTTP2:   true,
 		},
-		servers:   map[string]*Server{},
-		watchers:  map[string]context.CancelFunc{},
-		tools:     map[string][]*mcp.Tool{},
-		userTools: map[string]map[string][]*mcp.Tool{},
-		changed:   make(chan struct{}, 1),
+		servers:    map[string]*Server{},
+		watchers:   map[string]context.CancelFunc{},
+		tools:      map[string][]*mcp.Tool{},
+		userTools:  map[string]map[string][]*mcp.Tool{},
+		identities: map[string]struct{}{},
+		changed:    make(chan struct{}, 1),
 	}
 	for _, cfg := range cfgs {
 		p.servers[cfg.Name] = newServer(cfg, impl, p.base, creds, logger)
@@ -141,6 +146,7 @@ func (p *Pool) SetServers(cfgs []ServerConfig) {
 		started = append(started, s)
 	}
 	runCtx := p.runCtx
+	identities := slices.Collect(maps.Keys(p.identities))
 	p.mu.Unlock()
 
 	for _, s := range closing {
@@ -149,6 +155,15 @@ func (p *Pool) SetServers(cfgs []ServerConfig) {
 	if runCtx != nil {
 		for _, s := range started {
 			p.startWatch(runCtx, s)
+		}
+	}
+	// Per-user lists were dropped with the old servers; fetch them again for everyone
+	// who already uses the gateway, rather than leaving them on the connect placeholder.
+	for _, s := range started {
+		if s.cfg.PerUser() {
+			for _, id := range identities {
+				go p.refreshUser(context.WithoutCancel(orBackground(runCtx)), s, id)
+			}
 		}
 	}
 	p.signal()
@@ -300,6 +315,9 @@ func (p *Pool) refreshShared(ctx context.Context, s *Server) {
 // RefreshUser refetches identity's tool lists for every per-user server in the
 // background, e.g. when the user connects or first opens a session.
 func (p *Pool) RefreshUser(identity string) {
+	p.mu.Lock()
+	p.identities[identity] = struct{}{}
+	p.mu.Unlock()
 	p.mu.RLock()
 	var servers []*Server
 	for _, s := range p.servers {
@@ -346,6 +364,13 @@ func (p *Pool) refreshUser(ctx context.Context, s *Server, identity string) {
 	if changed && notify != nil {
 		notify(identity)
 	}
+}
+
+func orBackground(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 func sameTools(a, b []*mcp.Tool) bool {
