@@ -1,0 +1,3 @@
+# Keep LF in the repository so shell scripts and YAML work in Linux containers.
+* text=auto eol=lf
+LICENSE text eol=lf

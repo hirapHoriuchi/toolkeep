@@ -1,0 +1,7 @@
+# Local secrets
+deploy/.env
+
+# Build output
+/drawbridge
+/bin/
+/dist/
