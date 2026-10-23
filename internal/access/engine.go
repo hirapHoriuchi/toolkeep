@@ -222,6 +222,11 @@ func (e *Engine) CanUseTool(userID string, entry mcpproxy.Entry) bool {
 	return e.Allowed(userID, ActionCallTool, ToolResource(entry.Server, entry.Original))
 }
 
+// CanUseSkill reports whether a user may see and read an Agent Skill.
+func (e *Engine) CanUseSkill(userID, name string) bool {
+	return e.Allowed(userID, ActionUseSkill, SkillResource(name))
+}
+
 // CanUseServer reports whether some Allow could grant the user a tool of server, and no
 // Deny covers the whole server. It decides who may connect their account to a per-user
 // server before its tools are known.
