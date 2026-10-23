@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type AuthConfig, type Server } from "../api";
+import { api, type AuthConfig, type Server, type ServerInput } from "../api";
 import { t } from "../i18n";
 import { ErrorText, Field, Modal, Page, confirmDelete, lines, parsePairs, run, useLoad } from "../ui";
 
@@ -57,8 +57,11 @@ export function Servers() {
         return { header, label: label || undefined, secret: true };
       });
     }
+    // Send only the secrets that were entered: the server keeps the others.
     const secretHeaders = parsePairs(f.secretHeaders);
-    const changeSecrets = !f.existing || Object.keys(secretHeaders).length > 0 || f.clientSecret !== "";
+    const secrets: ServerInput["secrets"] = {};
+    if (!f.existing || Object.keys(secretHeaders).length > 0) secrets.headers = secretHeaders;
+    if (f.clientSecret !== "") secrets.clientSecret = f.clientSecret;
     const input = {
       name: f.name,
       url: f.url,
@@ -66,7 +69,7 @@ export function Servers() {
       headers: parsePairs(f.headers),
       auth,
       enabled: f.enabled,
-      secrets: changeSecrets ? { headers: secretHeaders, clientSecret: f.clientSecret || undefined } : undefined,
+      secrets,
     };
     if (await run(() => (f.existing ? api.updateServer(input) : api.createServer(input)), setErr)) {
       setForm(null);
