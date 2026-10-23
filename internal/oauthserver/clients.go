@@ -2,6 +2,7 @@ package oauthserver
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -208,10 +209,12 @@ func (s *Server) fetchCIMD(ctx context.Context, clientID string) (store.OAuthCli
 	return store.OAuthClient{ID: clientID, Kind: store.ClientCIMD, Name: m.ClientName, RedirectURIs: m.RedirectURIs, Metadata: body}, nil
 }
 
-// NewFetchClient returns the HTTP client for client metadata documents. Without a
-// proxy it refuses to connect to private, loopback and link-local addresses, checked
-// at dial time so DNS rebinding cannot slip past. With an outbound proxy configured,
-// the host name is checked before the request instead.
+// NewFetchClient returns the HTTP client for client metadata documents. It refuses to
+// connect to private, loopback and link-local addresses. Without a proxy the address is
+// checked at dial time, so DNS rebinding cannot slip past. With an outbound proxy, the
+// host is resolved here, checked, and the request is sent to that exact IP (CONNECT to
+// the IP, TLS still verified for the host name), so the proxy cannot resolve it again
+// to a different address.
 func NewFetchClient() *http.Client {
 	dialer := &net.Dialer{Timeout: cimdFetchTimeout, Control: func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
@@ -225,38 +228,56 @@ func NewFetchClient() *http.Client {
 		return nil
 	}}
 	direct := &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: cimdFetchTimeout, MaxIdleConns: 10}
-	proxied := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: cimdFetchTimeout, MaxIdleConns: 10}
 	return &http.Client{
 		Timeout:       cimdFetchTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if proxy, _ := http.ProxyFromEnvironment(r); proxy != nil {
-				if err := resolvesPublic(r.Context(), r.URL.Hostname()); err != nil {
-					return nil, err
-				}
-				return proxied.RoundTrip(r)
+			proxy, err := http.ProxyFromEnvironment(r)
+			if err != nil {
+				return nil, err
 			}
-			return direct.RoundTrip(r)
+			if proxy == nil {
+				return direct.RoundTrip(r)
+			}
+			return pinnedThroughProxy(r, proxy)
 		}),
 	}
+}
+
+// pinnedThroughProxy sends r through proxy to a single checked public IP of its host.
+func pinnedThroughProxy(r *http.Request, proxy *url.URL) (*http.Response, error) {
+	host := r.URL.Hostname()
+	addrs, err := net.DefaultResolver.LookupNetIP(r.Context(), "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("no address for %s", host)
+	}
+	for _, a := range addrs {
+		if !publicIP(a) {
+			return nil, fmt.Errorf("refusing to fetch client metadata from %s (%s)", host, a)
+		}
+	}
+	port := r.URL.Port()
+	if port == "" {
+		port = "443"
+	}
+	pinned := r.Clone(r.Context())
+	pinned.URL.Host = net.JoinHostPort(addrs[0].Unmap().String(), port)
+	pinned.Host = r.URL.Host
+	t := &http.Transport{
+		Proxy:               http.ProxyURL(proxy),
+		TLSClientConfig:     &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: cimdFetchTimeout,
+		DisableKeepAlives:   true,
+	}
+	return t.RoundTrip(pinned)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func resolvesPublic(ctx context.Context, host string) error {
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return err
-	}
-	for _, a := range addrs {
-		if !publicIP(a) {
-			return fmt.Errorf("refusing to fetch client metadata from %s (%s)", host, a)
-		}
-	}
-	return nil
-}
 
 func publicIP(ip netip.Addr) bool {
 	ip = ip.Unmap()

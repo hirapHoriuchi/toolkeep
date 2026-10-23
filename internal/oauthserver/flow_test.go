@@ -75,7 +75,7 @@ func (e *env) signIn(email string, root bool) store.User {
 		e.t.Fatal(err)
 	}
 	token := secret.NewToken()
-	if err := e.db.CreateSession(ctx, secret.Hash(token), u.ID, false, time.Hour); err != nil {
+	if err := e.db.CreateSession(ctx, secret.Hash(token), u.ID, store.SessionAuthenticated, time.Hour); err != nil {
 		e.t.Fatal(err)
 	}
 	base, _ := url.Parse(e.url)

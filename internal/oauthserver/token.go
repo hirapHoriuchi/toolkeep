@@ -60,7 +60,7 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request) {
 	case f.Get("resource") != "" && !s.isResource(f.Get("resource")):
 		writeJSON(w, http.StatusBadRequest, oauthError{"invalid_target", "resource must be " + s.resource})
 	default:
-		g := store.Grant{FamilyID: newUUID(), ClientID: code.ClientID, UserID: code.UserID, Resource: code.Resource, Scope: code.Scope}
+		g := store.Grant{ID: newUUID(), ClientID: code.ClientID, UserID: code.UserID, Resource: code.Resource, Scope: code.Scope}
 		access, refresh := secret.NewToken(), secret.NewToken()
 		if err := s.opts.Store.IssueTokens(r.Context(), g, secret.Hash(access), secret.Hash(refresh), accessTokenTTL, refreshTokenTTL); err != nil {
 			s.tokenError(w, err)

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -28,9 +27,6 @@ const (
 	codeTTL         = 5 * time.Minute
 	accessTokenTTL  = time.Hour
 	refreshTokenTTL = 30 * 24 * time.Hour
-	// verifyCacheTTL bounds how long a revoked access token can still be accepted.
-	verifyCacheTTL  = 15 * time.Second
-	maxVerifyCache  = 50_000
 	maxRequestBytes = 64 << 10
 )
 
@@ -58,14 +54,6 @@ type Server struct {
 	resource string
 	fetch    *http.Client
 	register *limiter
-
-	cacheMu sync.Mutex
-	cache   map[string]cachedToken
-}
-
-type cachedToken struct {
-	info  *auth.TokenInfo
-	until time.Time
 }
 
 // New creates the Server.
@@ -80,7 +68,6 @@ func New(opts Options) *Server {
 		resource: issuer + opts.MCPPath,
 		fetch:    opts.HTTPClient,
 		register: newLimiter(registrationsPerHour, time.Hour),
-		cache:    map[string]cachedToken{},
 	}
 }
 
@@ -158,51 +145,21 @@ func (s *Server) serverMetadata(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-// Verify checks an access token for the MCP endpoint. Results are cached briefly so a
-// busy session does not query the database on every request.
+// Verify checks an access token for the MCP endpoint. It reads the database every time
+// (one indexed lookup), so disabling a user or revoking a grant takes effect on the very
+// next request, on every replica.
 func (s *Server) Verify(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	key := string(secret.Hash(token))
-	now := time.Now()
-	s.cacheMu.Lock()
-	c, ok := s.cache[key]
-	s.cacheMu.Unlock()
-	if ok && now.Before(c.until) {
-		if c.info == nil {
-			return nil, auth.ErrInvalidToken
-		}
-		return c.info, nil
-	}
-
-	var info *auth.TokenInfo
-	t, err := s.opts.Store.LookupAccessToken(ctx, []byte(key))
+	t, err := s.opts.Store.LookupAccessToken(ctx, secret.Hash(token))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		return nil, auth.ErrInvalidToken
 	case err != nil:
 		return nil, err
 	case t.Resource != s.resource:
 		// A token minted for another resource must not be replayed here.
-	default:
-		info = &auth.TokenInfo{UserID: t.UserID, Expiration: t.ExpiresAt, Scopes: strings.Fields(t.Scope)}
-	}
-
-	s.cacheMu.Lock()
-	if len(s.cache) >= maxVerifyCache {
-		for k, v := range s.cache {
-			if now.After(v.until) {
-				delete(s.cache, k)
-			}
-		}
-		if len(s.cache) >= maxVerifyCache {
-			s.cache = map[string]cachedToken{}
-		}
-	}
-	s.cache[key] = cachedToken{info: info, until: now.Add(verifyCacheTTL)}
-	s.cacheMu.Unlock()
-
-	if info == nil {
 		return nil, auth.ErrInvalidToken
 	}
-	return info, nil
+	return &auth.TokenInfo{UserID: t.UserID, Expiration: t.ExpiresAt, Scopes: strings.Fields(t.Scope)}, nil
 }
 
 // Protect wraps the MCP handler so every request needs a valid access token. The
