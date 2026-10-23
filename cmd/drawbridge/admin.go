@@ -1,0 +1,203 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net/mail"
+	"os"
+	"text/tabwriter"
+
+	"drawbridge/internal/secret"
+	"drawbridge/internal/store"
+	"drawbridge/internal/webauth"
+)
+
+const usersUsage = `usage:
+  drawbridge users add <email> [display name]
+  drawbridge users list
+  drawbridge users disable <email>
+  drawbridge users enable <email>`
+
+func runUsers(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New(usersUsage)
+	}
+	_, db, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	switch args[0] {
+	case "add":
+		if len(args) < 2 || len(args) > 3 {
+			return errors.New(usersUsage)
+		}
+		if _, err := mail.ParseAddress(args[1]); err != nil {
+			return fmt.Errorf("invalid e-mail address %q", args[1])
+		}
+		name := ""
+		if len(args) == 3 {
+			name = args[2]
+		}
+		u, err := db.CreateUser(ctx, args[1], name)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("added %s (%s)\n", u.Email, u.ID)
+	case "list":
+		users, err := db.ListUsers(ctx)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "EMAIL\tNAME\tROLE\tSTATUS\tID")
+		for _, u := range users {
+			role, status := "user", "active"
+			if u.IsRoot {
+				role = "root"
+			}
+			if !u.Active() {
+				status = "disabled"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", u.Email, u.DisplayName, role, status, u.ID)
+		}
+		return tw.Flush()
+	case "disable", "enable":
+		if len(args) != 2 {
+			return errors.New(usersUsage)
+		}
+		u, err := db.UserByEmail(ctx, args[1])
+		if err != nil {
+			return fmt.Errorf("%s: %w", args[1], err)
+		}
+		if err := db.SetUserDisabled(ctx, u.ID, args[0] == "disable"); err != nil {
+			return err
+		}
+		fmt.Printf("%sd %s\n", args[0], u.Email)
+	default:
+		return errors.New(usersUsage)
+	}
+	return nil
+}
+
+const providersUsage = `usage:
+  drawbridge providers add -kind google|microsoft|oidc -name NAME -client-id ID -client-secret-env VAR
+                           [-tenant TENANT_ID]   (microsoft)
+                           [-issuer URL]         (oidc)
+  drawbridge providers list
+  drawbridge providers delete <id>
+
+The client secret is read from the named environment variable so it never appears in
+shell history or process listings.`
+
+func runProviders(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New(providersUsage)
+	}
+	cfg, db, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	box, err := secret.NewBox(cfg.EncryptionKey)
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("providers add", flag.ContinueOnError)
+		kind := fs.String("kind", "", "google, microsoft or oidc")
+		name := fs.String("name", "", "button label on the sign-in page")
+		clientID := fs.String("client-id", "", "OAuth client ID")
+		secretEnv := fs.String("client-secret-env", "", "environment variable holding the client secret")
+		tenant := fs.String("tenant", "", "Microsoft Entra tenant ID")
+		issuerFlag := fs.String("issuer", "", "issuer URL for a generic OIDC provider")
+		allowHTTP := fs.Bool("allow-http-issuer", false, "accept a plain-http issuer (test identity providers only)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		clientSecret := os.Getenv(*secretEnv)
+		if *name == "" || *clientID == "" || *secretEnv == "" || clientSecret == "" {
+			return errors.New("-name, -client-id and -client-secret-env (set and non-empty) are required\n" + providersUsage)
+		}
+		issuer, err := webauth.IssuerFor(*kind, *tenant, *issuerFlag, *allowHTTP)
+		if err != nil {
+			return err
+		}
+		p, err := db.CreateProvider(ctx, store.ProviderInput{
+			Kind: *kind, Name: *name, Issuer: issuer, ClientID: *clientID, Enabled: true,
+			SealSecret: func(id string) []byte { return box.Seal([]byte(clientSecret), []byte("provider:"+id)) },
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("added provider %s (%s), issuer %s\n", p.Name, p.ID, p.Issuer)
+		fmt.Printf("register this redirect URI with the provider: %s/login/sso/callback\n", cfg.PublicURL)
+	case "list":
+		providers, err := db.Providers(ctx, false)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tKIND\tENABLED\tISSUER\tID")
+		for _, p := range providers {
+			fmt.Fprintf(tw, "%s\t%s\t%t\t%s\t%s\n", p.Name, p.Kind, p.Enabled, p.Issuer, p.ID)
+		}
+		return tw.Flush()
+	case "delete":
+		if len(args) != 2 {
+			return errors.New(providersUsage)
+		}
+		if err := db.DeleteProvider(ctx, args[1]); err != nil {
+			return err
+		}
+		fmt.Println("deleted", args[1])
+	default:
+		return errors.New(providersUsage)
+	}
+	return nil
+}
+
+const rootUsage = `usage:
+  drawbridge root create -email ADDRESS -password-env VAR
+
+Creates the root account without the setup page, for automated installs. Use a shared
+mailbox such as a mailing list. The password is read from the named environment variable.`
+
+func runRoot(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "create" {
+		return errors.New(rootUsage)
+	}
+	fs := flag.NewFlagSet("root create", flag.ContinueOnError)
+	email := fs.String("email", "", "root e-mail address")
+	passwordEnv := fs.String("password-env", "", "environment variable holding the password")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if _, err := mail.ParseAddress(*email); err != nil {
+		return fmt.Errorf("invalid e-mail address %q", *email)
+	}
+	hash, err := secret.HashPassword(os.Getenv(*passwordEnv))
+	if err != nil {
+		return err
+	}
+	_, db, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	token := secret.NewToken()
+	if err := db.SetSetupToken(ctx, secret.Hash(token)); err != nil {
+		return err
+	}
+	u, err := db.CreateRoot(ctx, secret.Hash(token), *email, hash)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("created root %s; sign in and register a second factor\n", u.Email)
+	return nil
+}

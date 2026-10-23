@@ -11,21 +11,18 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"drawbridge/internal/cache"
 	"drawbridge/internal/config"
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/server"
 	"drawbridge/internal/store"
-	"drawbridge/internal/upstream"
 )
 
-const usage = `usage: drawbridge <command>
+const usage = `usage: drawbridge <command> [arguments]
 
 commands:
   serve        apply pending migrations, then start the gateway
   migrate      apply pending migrations and exit
+  root         create the root account without the setup page
+  users        manage users (run "drawbridge users" for details)
+  providers    manage single sign-on identity providers
   healthcheck  exit 0 if the local gateway answers /healthz (for container health checks)
   version      print the version`
 
@@ -47,6 +44,12 @@ func main() {
 		err = runServe(ctx)
 	case "migrate":
 		err = runMigrate(ctx)
+	case "root":
+		err = runRoot(ctx, os.Args[2:])
+	case "users":
+		err = runUsers(ctx, os.Args[2:])
+	case "providers":
+		err = runProviders(ctx, os.Args[2:])
 	case "healthcheck":
 		err = runHealthcheck(ctx)
 	case "version":
@@ -65,57 +68,21 @@ func newLogger(cfg config.Config) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 }
 
-func runServe(ctx context.Context) error {
+// openStore loads the configuration and opens a migrated database, for CLI commands.
+func openStore(ctx context.Context) (config.Config, *store.Store, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return err
+		return cfg, nil, err
 	}
-	logger := newLogger(cfg)
-
 	db, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return err
+		return cfg, nil, err
 	}
-	defer db.Close()
-
-	if err := db.Migrate(ctx, logger); err != nil {
-		return err
+	if err := db.Migrate(ctx, slog.New(slog.DiscardHandler)); err != nil {
+		db.Close()
+		return cfg, nil, err
 	}
-
-	kv, err := cache.Open(ctx, cfg.CacheURL)
-	if err != nil {
-		return err
-	}
-	defer kv.Close()
-
-	var upstreams []upstream.ServerConfig
-	if cfg.UpstreamsFile != "" {
-		if upstreams, err = upstream.LoadFile(cfg.UpstreamsFile); err != nil {
-			return err
-		}
-	}
-	impl := &mcp.Implementation{Name: "drawbridge", Version: version}
-	pool := upstream.NewPool(upstreams, impl, logger)
-	defer pool.Close()
-
-	gw := mcpproxy.New(mcpproxy.Options{Implementation: impl, Caller: pool, Logger: logger})
-	go pool.Run(ctx, cfg.UpstreamRefresh)
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-pool.Changes():
-				gw.SetCatalog(mcpproxy.BuildCatalog(pool.Tools(), logger))
-			}
-		}
-	}()
-
-	srv := server.New(cfg.ListenAddr, logger, version, map[string]server.Checker{
-		"database": db,
-		"cache":    kv,
-	}, gw.Handler())
-	return server.Run(ctx, srv, cfg.ShutdownTimeout, logger)
+	return cfg, db, nil
 }
 
 func runMigrate(ctx context.Context) error {
