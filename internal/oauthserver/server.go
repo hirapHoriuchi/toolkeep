@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
@@ -45,6 +46,8 @@ type Options struct {
 	// HTTPClient fetches client metadata documents. Nil uses a client that refuses
 	// private addresses (see NewFetchClient).
 	HTTPClient *http.Client
+	// Audit records grants of access to MCP clients; nil records nothing.
+	Audit *audit.Recorder
 }
 
 // Server serves the OAuth endpoints and verifies access tokens for the MCP endpoint.

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 )
@@ -67,6 +68,7 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.opts.Logger.Info("access granted", "user", code.UserID, "client", code.ClientID)
+		s.opts.Audit.Record(audit.Event{ActorID: code.UserID, Action: "oauth.grant", Target: code.ClientID, Remote: audit.RemoteAddr(r)})
 		s.writeTokens(w, access, refresh, g.Scope)
 	}
 }
@@ -79,6 +81,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrTokenReused):
 		s.opts.Logger.Warn("refresh token reused; revoked its token family", "client", f.Get("client_id"))
+		s.opts.Audit.Record(audit.Event{Action: "oauth.refresh_reused", Target: f.Get("client_id"), Outcome: audit.Denied, Remote: audit.RemoteAddr(r), Notify: true})
 		writeJSON(w, http.StatusBadRequest, oauthError{"invalid_grant", "the refresh token was already used"})
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusBadRequest, oauthError{"invalid_grant", "the refresh token is invalid or expired"})
