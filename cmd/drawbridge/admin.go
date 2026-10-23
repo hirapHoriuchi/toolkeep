@@ -48,6 +48,7 @@ func runUsers(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		cliAudit(ctx, db, "cli.users.create", u.Email, nil)
 		fmt.Printf("added %s (%s)\n", u.Email, u.ID)
 	case "list":
 		users, err := db.ListUsers(ctx)
@@ -78,6 +79,7 @@ func runUsers(ctx context.Context, args []string) error {
 		if err := db.UnlinkIdentities(ctx, u.ID); err != nil {
 			return err
 		}
+		cliAudit(ctx, db, "cli.users.unlink", u.Email, nil)
 		fmt.Printf("unlinked %s; their next sign-in links the account they use\n", u.Email)
 	case "disable", "enable":
 		if len(args) != 2 {
@@ -90,6 +92,7 @@ func runUsers(ctx context.Context, args []string) error {
 		if err := db.SetUserDisabled(ctx, u.ID, args[0] == "disable"); err != nil {
 			return err
 		}
+		cliAudit(ctx, db, "cli.users."+args[0], u.Email, nil)
 		fmt.Printf("%sd %s\n", args[0], u.Email)
 	default:
 		return errors.New(usersUsage)
@@ -149,6 +152,7 @@ func runProviders(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		cliAudit(ctx, db, "cli.providers.create", p.Name, map[string]any{"issuer": p.Issuer})
 		fmt.Printf("added provider %s (%s), issuer %s\n", p.Name, p.ID, p.Issuer)
 		fmt.Printf("register this redirect URI with the provider: %s/login/sso/callback\n", cfg.PublicURL)
 	case "list":
@@ -169,6 +173,7 @@ func runProviders(ctx context.Context, args []string) error {
 		if err := db.DeleteProvider(ctx, args[1]); err != nil {
 			return err
 		}
+		cliAudit(ctx, db, "cli.providers.delete", args[1], nil)
 		fmt.Println("deleted", args[1])
 	default:
 		return errors.New(providersUsage)
@@ -222,6 +227,7 @@ func runRoot(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	cliAudit(ctx, db, "cli.root.create", u.Email, nil)
 	fmt.Printf("created root %s; sign in and register a second factor\n", u.Email)
 	return nil
 }
@@ -246,6 +252,7 @@ func runRootReset(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	cliAudit(ctx, db, "cli.root.reset", u.Email, map[string]any{"removeFactors": *removeFactors})
 	fmt.Printf("reset root %s: new password set, signed out everywhere", u.Email)
 	if *removeFactors {
 		fmt.Print(", second factors removed")

@@ -76,6 +76,7 @@ func runAccess(ctx context.Context, args []string) error {
 		if err := announce(ctx, cfg.CacheURL); err != nil {
 			fmt.Fprintln(os.Stderr, "warning: running gateways will pick up the change within 30 seconds:", err)
 		}
+		cliAudit(ctx, db, "cli.access.apply", *file, map[string]any{"prune": *prune, "groups": len(ac.Groups), "toolsets": len(ac.Toolsets), "policies": len(ac.Policies), "attachments": len(ac.Attachments)})
 		fmt.Printf("applied %d groups, %d tool sets, %d policies, %d attachments\n",
 			len(ac.Groups), len(ac.Toolsets), len(ac.Policies), len(ac.Attachments))
 	case "export":
