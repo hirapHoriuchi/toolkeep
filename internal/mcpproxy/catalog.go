@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Separator joins a server name and a tool name, e.g. "notion__search".
+// Separator joins a server name and a tool name, e.g. "wiki__search".
 const Separator = "__"
 
 // maxToolName is the longest tool name MCP allows.

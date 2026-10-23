@@ -21,7 +21,7 @@ var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // ServerConfig describes one upstream MCP server.
 type ServerConfig struct {
-	// Name is the namespace prefix for the server's tools, e.g. "notion".
+	// Name is the namespace prefix for the server's tools, e.g. "wiki".
 	Name string `json:"name"`
 	// URL is the Streamable HTTP endpoint of the server.
 	URL string `json:"url"`
