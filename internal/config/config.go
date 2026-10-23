@@ -34,6 +34,7 @@ type Config struct {
 	ShutdownTimeout time.Duration // DRAWBRIDGE_SHUTDOWN_TIMEOUT
 	LogLevel        slog.Level    // DRAWBRIDGE_LOG_LEVEL (debug|info|warn|error)
 	UpstreamsFile   string        // DRAWBRIDGE_UPSTREAMS_FILE (optional JSON file of upstream servers)
+	SkillsDir       string        // DRAWBRIDGE_SKILLS_DIR (optional directory of Agent Skills)
 	UpstreamRefresh time.Duration // DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL
 	// PublicURL is how users and MCP clients reach the gateway, e.g. https://mcp.example.com.
 	// It is the OAuth issuer and the base of every redirect (DRAWBRIDGE_PUBLIC_URL, required).
@@ -66,6 +67,7 @@ func load(getenv func(string) string) (Config, error) {
 		ShutdownTimeout: DefaultShutdownTimeout,
 		LogLevel:        slog.LevelInfo,
 		UpstreamsFile:   get("UPSTREAMS_FILE"),
+		SkillsDir:       get("SKILLS_DIR"),
 		UpstreamRefresh: DefaultUpstreamRefresh,
 		SMTPFrom:        get("SMTP_FROM"),
 		AuditRetention:  DefaultAuditRetention * 24 * time.Hour,
