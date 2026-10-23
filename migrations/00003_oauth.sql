@@ -30,28 +30,35 @@ CREATE TABLE oauth_codes (
     expires_at     timestamptz NOT NULL
 );
 
--- Access and refresh tokens, stored as hashes. Refresh tokens rotate on every use; all
--- tokens issued from one authorization share family_id, so reuse of an old refresh
--- token revokes the whole family.
-CREATE TABLE oauth_tokens (
-    token_hash bytea       PRIMARY KEY,
-    kind       text        NOT NULL CHECK (kind IN ('access', 'refresh')),
-    family_id  uuid        NOT NULL,
+-- One row per authorization. Rotation, reuse detection and revocation all lock this row,
+-- so a revoked grant can never gain a new token, whatever the interleaving.
+CREATE TABLE oauth_grants (
+    id         uuid        PRIMARY KEY,
     client_id  text        NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
     user_id    uuid        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     resource   text        NOT NULL,
     scope      text        NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
-    expires_at timestamptz NOT NULL,
-    used_at    timestamptz,
     revoked_at timestamptz
 );
-CREATE INDEX oauth_tokens_family ON oauth_tokens (family_id);
-CREATE INDEX oauth_tokens_user ON oauth_tokens (user_id);
+CREATE INDEX oauth_grants_user ON oauth_grants (user_id);
+
+-- Access and refresh tokens of a grant, stored as hashes. Refresh tokens rotate on every
+-- use; presenting a used one revokes the grant, as it suggests the token was stolen.
+CREATE TABLE oauth_tokens (
+    token_hash bytea       PRIMARY KEY,
+    kind       text        NOT NULL CHECK (kind IN ('access', 'refresh')),
+    grant_id   uuid        NOT NULL REFERENCES oauth_grants (id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    used_at    timestamptz
+);
+CREATE INDEX oauth_tokens_grant ON oauth_tokens (grant_id);
 CREATE INDEX oauth_tokens_expires ON oauth_tokens (expires_at);
 
 -- +goose Down
 DROP TABLE oauth_tokens;
+DROP TABLE oauth_grants;
 DROP TABLE oauth_codes;
 DROP TABLE oauth_consents;
 DROP TABLE oauth_clients;
