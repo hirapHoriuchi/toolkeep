@@ -12,8 +12,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -40,6 +42,10 @@ const pollInterval = 30 * time.Second
 
 // namePattern is the Agent Skills naming rule: lowercase letters, digits and hyphens.
 var namePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
+
+// filePattern limits file paths to characters that need no escaping in a skill:// URI,
+// so URIs are built and parsed the same way everywhere.
+var filePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 
 // File is one file of a skill.
 type File struct {
@@ -129,7 +135,12 @@ func (c *Catalog) Reload() error {
 	if same {
 		return nil
 	}
-	entries, err := os.ReadDir(c.dir)
+	dir, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -138,7 +149,7 @@ func (c *Catalog) Reload() error {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		s, err := load(os.DirFS(c.dir), e.Name())
+		s, err := loadDir(dir, e.Name())
 		if err != nil {
 			c.logger.Error("ignoring invalid skill", "skill", e.Name(), "err", err)
 			continue
@@ -193,19 +204,30 @@ func fingerprint(dir string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), err
 }
 
-// load reads and validates one skill directory. Symbolic links and hidden files are
-// skipped, so a skill can never expose files outside its directory.
-func load(root fs.FS, name string) (*Skill, error) {
+// loadDir reads one skill through an os.Root confined to the skill's own directory, so
+// no path, even a link swapped in while loading, can reach a file outside it.
+func loadDir(dir *os.Root, name string) (*Skill, error) {
 	if !namePattern.MatchString(name) {
 		return nil, fmt.Errorf("directory name %q: use lowercase letters, digits and hyphens", name)
 	}
+	root, err := dir.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return load(root, name)
+}
+
+// load reads and validates the skill in root. Symbolic links and hidden files are
+// skipped; limits are checked before anything is read.
+func load(root *os.Root, name string) (*Skill, error) {
 	s := &Skill{Name: name}
 	total := 0
-	err := fs.WalkDir(root, name, func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(d.Name(), ".") && p != name {
+		if strings.HasPrefix(d.Name(), ".") && p != "." {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -214,16 +236,19 @@ func load(root fs.FS, name string) (*Skill, error) {
 		if !d.Type().IsRegular() {
 			return nil // directories are walked; links and devices are skipped
 		}
-		data, err := fs.ReadFile(root, p)
+		if !filePattern.MatchString(p) {
+			return fmt.Errorf("file name %q: use letters, digits, '.', '_' and '-'", p)
+		}
+		if len(s.Files) >= maxFiles {
+			return fmt.Errorf("more than %d files", maxFiles)
+		}
+		data, err := readLimited(root, p, maxBytes-total)
 		if err != nil {
 			return err
 		}
 		total += len(data)
-		if len(s.Files) >= maxFiles || total > maxBytes {
-			return fmt.Errorf("more than %d files or %d MiB", maxFiles, maxBytes>>20)
-		}
 		sum := sha256.Sum256(data)
-		s.Files = append(s.Files, File{Path: strings.TrimPrefix(p, name+"/"), Data: data, Digest: "sha256:" + hex.EncodeToString(sum[:])})
+		s.Files = append(s.Files, File{Path: p, Data: data, Digest: "sha256:" + hex.EncodeToString(sum[:])})
 		return nil
 	})
 	if err != nil {
@@ -244,11 +269,39 @@ func load(root fs.FS, name string) (*Skill, error) {
 	if d, _ := fm["description"].(string); strings.TrimSpace(d) == "" {
 		return nil, errors.New("SKILL.md: description is required")
 	}
+	// The frontmatter is sent as JSON; values YAML allows but JSON does not (NaN,
+	// non-string keys) would break every listing that includes this skill.
+	if _, err := json.Marshal(fm); err != nil {
+		return nil, fmt.Errorf("SKILL.md: frontmatter cannot be sent as JSON: %w", err)
+	}
 	s.Frontmatter = fm
 	return s, nil
 }
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
+// readLimited reads a regular file, failing once it is longer than limit bytes, so an
+// oversized file is never read whole.
+func readLimited(root *os.Root, p string, limit int) ([]byte, error) {
+	f, err := root.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("larger than %d MiB in total", maxBytes>>20)
+	}
+	return data, nil
+}
 
 // frontmatter parses the YAML block that a SKILL.md starts with.
 func frontmatter(data []byte) (map[string]any, error) {
@@ -299,7 +352,7 @@ func SplitURI(uri string) (name, file string, ok bool) {
 		return "", "", false
 	}
 	name, file, ok = strings.Cut(rest, "/")
-	if !ok || file == "" || path.Clean(file) != file || strings.HasPrefix(file, "../") || strings.HasPrefix(file, "/") {
+	if !ok || !filePattern.MatchString(file) || path.Clean(file) != file || strings.HasPrefix(file, "..") {
 		return "", "", false
 	}
 	return name, file, true
