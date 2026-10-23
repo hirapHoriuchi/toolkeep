@@ -8,50 +8,152 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Timeouts for session management with upstream servers.
+// Timeouts and limits for session management with upstream servers.
 const (
 	connectTimeout = 10 * time.Second
 	// cleanupTimeout bounds the DELETE that ends a session, so an unresponsive upstream
 	// cannot stall the caller that dropped the session.
 	cleanupTimeout = 5 * time.Second
+	// userConnIdle closes a user's session with an upstream after this much inactivity.
+	userConnIdle = 30 * time.Minute
+	// listers bounds how many connected users are tried to list a per-user server's tools.
+	listers = 3
 )
+
+// ConnectTool is the tool offered for a per-user server until its tools are known. Calling
+// it returns the link where the user connects their account.
+const ConnectTool = "drawbridge_connect"
 
 // Errors returned by CallTool, so callers can explain failures to users.
 var (
 	ErrTimeout       = errors.New("upstream did not respond in time")
 	ErrUnavailable   = errors.New("upstream is unavailable")
 	ErrUnknownServer = errors.New("unknown upstream server")
+	// ErrNotConnected means the user has no usable credential for the server.
+	ErrNotConnected = errors.New("not connected")
+	errNoLister     = errors.New("no connected user can list this server's tools")
 )
+
+// NeedsConnection is returned when the user must connect their account first.
+type NeedsConnection struct{ Server string }
+
+func (e *NeedsConnection) Error() string { return "connect your account for " + e.Server + " first" }
+
+// Credentials supplies credentials that are not fixed in the configuration.
+type Credentials interface {
+	// Header returns headers authenticating identity to server ("" for shared
+	// credentials such as OAuth client credentials). It returns an error wrapping
+	// ErrNotConnected when the user has not connected.
+	Header(ctx context.Context, identity, server string) (http.Header, error)
+	// Listers returns users whose credentials can list the server's tools.
+	Listers(ctx context.Context, server string, limit int) ([]string, error)
+	// Rejected reports that the upstream refused identity's credential (HTTP 401).
+	Rejected(ctx context.Context, identity, server string)
+}
+
+// noCredentials is used when nothing needs dynamic credentials.
+type noCredentials struct{}
+
+func (noCredentials) Header(context.Context, string, string) (http.Header, error) {
+	return nil, ErrNotConnected
+}
+func (noCredentials) Listers(context.Context, string, int) ([]string, error) { return nil, nil }
+func (noCredentials) Rejected(context.Context, string, string)               {}
 
 // Server is one upstream MCP server.
 type Server struct {
 	cfg     ServerConfig
 	logger  *slog.Logger
-	shared  *conn
+	client  *mcp.Client
+	base    http.RoundTripper
+	creds   Credentials
 	refresh chan struct{} // capacity 1: a pending tool-list refresh for this server
+
+	shared *conn // for servers whose credentials are the same for everyone
+
+	mu    sync.Mutex
+	users map[string]*userConn // identity -> session, for per-user servers
 }
 
-func newServer(cfg ServerConfig, impl *mcp.Implementation, base http.RoundTripper, logger *slog.Logger) *Server {
+type userConn struct {
+	*conn
+	lastUsed time.Time
+}
+
+func newServer(cfg ServerConfig, impl *mcp.Implementation, base http.RoundTripper, creds Credentials, logger *slog.Logger) *Server {
 	logger = logger.With("upstream", cfg.Name)
-	s := &Server{cfg: cfg, logger: logger, refresh: make(chan struct{}, 1)}
-	client := mcp.NewClient(impl, &mcp.ClientOptions{
+	s := &Server{cfg: cfg, logger: logger, base: base, creds: creds, refresh: make(chan struct{}, 1), users: map[string]*userConn{}}
+	s.client = mcp.NewClient(impl, &mcp.ClientOptions{
 		Logger: logger,
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
 			s.requestRefresh()
 		},
 	})
-	s.shared = newConn(cfg.URL, client, &http.Client{
-		Transport: headerTransport{base: base, header: cfg.header()},
+	if !cfg.PerUser() {
+		identity := ""
+		var dynamic func(context.Context) (http.Header, error)
+		if cfg.Auth.Type == AuthOAuthClient {
+			dynamic = func(ctx context.Context) (http.Header, error) { return creds.Header(ctx, identity, cfg.Name) }
+		}
+		s.shared = s.newConn(identity, dynamic)
+	}
+	return s
+}
+
+// newConn creates a session holder whose requests carry the fixed headers plus, when
+// dynamic is set, headers fetched for every request (so refreshed tokens apply at once).
+func (s *Server) newConn(identity string, dynamic func(context.Context) (http.Header, error)) *conn {
+	t := &headerTransport{base: s.base, header: s.cfg.header(), dynamic: dynamic}
+	if dynamic != nil {
+		t.onUnauthorized = func(ctx context.Context) { s.creds.Rejected(ctx, identity, s.cfg.Name) }
+	}
+	return newConn(s.cfg.URL, s.client, &http.Client{
+		Transport: t,
 		// Never follow redirects: the transport would re-attach credentials to whatever
 		// host, or plain-HTTP URL, the upstream redirects to.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	})
-	return s
+}
+
+// connFor returns the session holder for a caller.
+func (s *Server) connFor(identity string) *conn {
+	if !s.cfg.PerUser() {
+		return s.shared
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	uc, ok := s.users[identity]
+	if !ok {
+		uc = &userConn{conn: s.newConn(identity, func(ctx context.Context) (http.Header, error) {
+			return s.creds.Header(ctx, identity, s.cfg.Name)
+		})}
+		s.users[identity] = uc
+	}
+	uc.lastUsed = time.Now()
+	return uc.conn
+}
+
+// evictIdle closes per-user sessions that have not been used for a while.
+func (s *Server) evictIdle() {
+	cutoff := time.Now().Add(-userConnIdle)
+	s.mu.Lock()
+	var idle []*conn
+	for id, uc := range s.users {
+		if uc.lastUsed.Before(cutoff) {
+			idle = append(idle, uc.conn)
+			delete(s.users, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range idle {
+		c.close()
+	}
 }
 
 // Name returns the configured server name.
@@ -64,12 +166,31 @@ func (s *Server) requestRefresh() {
 	}
 }
 
-// ListTools fetches every page of the upstream's tool list. Listing is read-only, so it
-// is retried once on a fresh session if the old one was lost.
+// ListTools fetches every page of the upstream's tool list. Per-user servers are listed
+// with the credential of a recently connected user. Listing is read-only, so it is
+// retried once on a fresh session if the old one was lost.
 func (s *Server) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
-	tools, err := s.shared.listTools(ctx)
+	if !s.cfg.PerUser() {
+		return s.listWith(ctx, s.shared)
+	}
+	ids, err := s.creds.Listers(ctx, s.cfg.Name, listers)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		tools, err := s.listWith(ctx, s.connFor(id))
+		if err == nil {
+			return tools, nil
+		}
+		s.logger.Warn("listing tools with a user's credential failed", "err", err)
+	}
+	return nil, errNoLister
+}
+
+func (s *Server) listWith(ctx context.Context, c *conn) ([]*mcp.Tool, error) {
+	tools, err := c.listTools(ctx)
 	if sessionLost(err) {
-		tools, err = s.shared.listTools(ctx)
+		tools, err = c.listTools(ctx)
 	}
 	if err != nil && !errors.Is(err, ErrUnavailable) {
 		err = fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -77,19 +198,42 @@ func (s *Server) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
 	return tools, err
 }
 
-// CallTool invokes tool with raw JSON arguments, bounded by the server's timeout.
-func (s *Server) CallTool(ctx context.Context, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
+// CallTool invokes tool for identity with raw JSON arguments, bounded by the server's timeout.
+func (s *Server) CallTool(ctx context.Context, identity, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
 	timeout := s.cfg.timeout()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if s.cfg.PerUser() {
+		_, err := s.creds.Header(ctx, identity, s.cfg.Name)
+		if errors.Is(err, ErrNotConnected) {
+			return nil, &NeedsConnection{Server: s.cfg.Name}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+		if tool == ConnectTool {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{
+				Text: "Your account for " + s.cfg.Name + " is already connected.",
+			}}}, nil
+		}
+	}
 
 	params := &mcp.CallToolParams{Name: tool}
 	if len(args) > 0 {
 		params.Arguments = args
 	}
-	res, err := s.shared.callTool(ctx, params)
+	c := s.connFor(identity)
+	res, err := c.callTool(ctx, params)
 	if err == nil {
 		return res, nil
+	}
+	if s.cfg.PerUser() {
+		// The upstream may have rejected the credential, which Rejected then removed.
+		if _, herr := s.creds.Header(ctx, identity, s.cfg.Name); errors.Is(herr, ErrNotConnected) {
+			c.drop(nil)
+			return nil, &NeedsConnection{Server: s.cfg.Name}
+		}
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, fmt.Errorf("%w after %s: %w", ErrTimeout, timeout, err)
@@ -100,8 +244,19 @@ func (s *Server) CallTool(ctx context.Context, tool string, args json.RawMessage
 	return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 }
 
-// Close ends the session, if any.
-func (s *Server) Close() { s.shared.close() }
+// Close ends every session.
+func (s *Server) Close() {
+	if s.shared != nil {
+		s.shared.close()
+	}
+	s.mu.Lock()
+	users := s.users
+	s.users = map[string]*userConn{}
+	s.mu.Unlock()
+	for _, uc := range users {
+		uc.close()
+	}
+}
 
 // conn is one lazily opened MCP session that is reopened after the upstream drops it.
 type conn struct {
@@ -148,15 +303,20 @@ func (c *conn) get(ctx context.Context) (*mcp.ClientSession, error) {
 	return cs, nil
 }
 
-// drop forgets cs so the next call reconnects, unless it was already replaced. The
-// session is closed in the background so the caller does not wait for the upstream.
+// drop forgets cs (or whatever session is current, if cs is nil) so the next call
+// reconnects. The session is closed in the background so the caller does not wait.
 func (c *conn) drop(cs *mcp.ClientSession) {
 	c.gate <- struct{}{}
+	if cs == nil {
+		cs = c.session
+	}
 	if c.session == cs {
 		c.session = nil
 	}
 	c.unlock()
-	go cs.Close()
+	if cs != nil {
+		go cs.Close()
+	}
 }
 
 func (c *conn) close() {
@@ -213,13 +373,17 @@ func (c *conn) callTool(ctx context.Context, params *mcp.CallToolParams) (*mcp.C
 	}
 }
 
-// headerTransport adds fixed headers to every request and bounds session cleanup.
+// headerTransport adds headers to every request and bounds session cleanup.
 type headerTransport struct {
 	base   http.RoundTripper
 	header http.Header
+	// dynamic, if set, supplies credentials per request.
+	dynamic func(context.Context) (http.Header, error)
+	// onUnauthorized runs when the upstream answers 401 to a dynamic credential.
+	onUnauthorized func(context.Context)
 }
 
-func (t headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (t *headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	ctx, cancel := r.Context(), context.CancelFunc(func() {})
 	if r.Method == http.MethodDelete {
 		ctx, cancel = context.WithTimeout(ctx, cleanupTimeout)
@@ -228,10 +392,23 @@ func (t headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	for k, v := range t.header {
 		r.Header[k] = v
 	}
+	if t.dynamic != nil {
+		h, err := t.dynamic(ctx)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		for k, v := range h {
+			r.Header[k] = v
+		}
+	}
 	resp, err := t.base.RoundTrip(r)
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized && t.onUnauthorized != nil {
+		t.onUnauthorized(ctx)
 	}
 	resp.Body = cancelOnClose{resp.Body, cancel}
 	return resp, nil

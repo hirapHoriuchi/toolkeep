@@ -41,7 +41,7 @@ func TestPoolListAndCall(t *testing.T) {
 	p := NewPool([]ServerConfig{{
 		Name: "fake", URL: url,
 		SecretHeaders: map[string]string{"Authorization": "TEST_FAKE_TOKEN_HEADER"},
-	}}, impl, discard)
+	}}, impl, nil, discard)
 	defer p.Close()
 
 	p.RefreshAll(context.Background())
@@ -73,7 +73,7 @@ func TestPoolListAndCall(t *testing.T) {
 
 func TestPoolWrongCredentials(t *testing.T) {
 	url := startFake(t, "dummy-token")
-	p := NewPool([]ServerConfig{{Name: "fake", URL: url}}, impl, discard)
+	p := NewPool([]ServerConfig{{Name: "fake", URL: url}}, impl, nil, discard)
 	defer p.Close()
 	_, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "echo", Arguments: []byte(`{"text":"x"}`)})
 	if !errors.Is(err, ErrUnavailable) {
@@ -83,7 +83,7 @@ func TestPoolWrongCredentials(t *testing.T) {
 
 func TestPoolTimeout(t *testing.T) {
 	url := startFake(t, "")
-	p := NewPool([]ServerConfig{{Name: "fake", URL: url, Timeout: Duration(100 * time.Millisecond)}}, impl, discard)
+	p := NewPool([]ServerConfig{{Name: "fake", URL: url, Timeout: Duration(100 * time.Millisecond)}}, impl, nil, discard)
 	defer p.Close()
 
 	start := time.Now()
@@ -97,7 +97,7 @@ func TestPoolTimeout(t *testing.T) {
 }
 
 func TestPoolUnknownServer(t *testing.T) {
-	p := NewPool(nil, impl, discard)
+	p := NewPool(nil, impl, nil, discard)
 	if _, err := p.CallTool(context.Background(), Call{Server: "nope", Tool: "x"}); !errors.Is(err, ErrUnknownServer) {
 		t.Errorf("err = %v", err)
 	}
@@ -115,7 +115,7 @@ func TestPoolKeepsLastKnownToolsWhenUpstreamFails(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	p := NewPool([]ServerConfig{{Name: "fake", URL: ts.URL}}, impl, discard)
+	p := NewPool([]ServerConfig{{Name: "fake", URL: ts.URL}}, impl, nil, discard)
 	defer p.Close()
 	p.RefreshAll(context.Background())
 	down.Store(true)
@@ -134,7 +134,7 @@ func TestPoolReconnectsAfterUpstreamRestart(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*handler.Load()).ServeHTTP(w, r) }))
 	defer ts.Close()
 
-	p := NewPool([]ServerConfig{{Name: "fake", URL: ts.URL}}, impl, discard)
+	p := NewPool([]ServerConfig{{Name: "fake", URL: ts.URL}}, impl, nil, discard)
 	defer p.Close()
 	if _, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "echo", Arguments: []byte(`{"text":"a"}`)}); err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestPoolDoesNotFollowRedirects(t *testing.T) {
 	p := NewPool([]ServerConfig{{
 		Name: "fake", URL: redirector.URL,
 		SecretHeaders: map[string]string{"Authorization": "TEST_FAKE_TOKEN_HEADER"},
-	}}, impl, discard)
+	}}, impl, nil, discard)
 	defer p.Close()
 
 	if _, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "echo"}); !errors.Is(err, ErrUnavailable) {
@@ -184,7 +184,7 @@ func TestSlowConnectDoesNotBlockShortCalls(t *testing.T) {
 	defer ts.Close() // runs last: it waits for handlers, which close(hang) releases
 	defer close(hang)
 
-	p := NewPool([]ServerConfig{{Name: "fake", URL: ts.URL, Timeout: Duration(200 * time.Millisecond)}}, impl, discard)
+	p := NewPool([]ServerConfig{{Name: "fake", URL: ts.URL, Timeout: Duration(200 * time.Millisecond)}}, impl, nil, discard)
 	defer p.Close()
 	go p.RefreshAll(context.Background()) // holds the connect gate for up to connectTimeout
 	time.Sleep(50 * time.Millisecond)

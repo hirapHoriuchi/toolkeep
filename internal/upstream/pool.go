@@ -3,6 +3,7 @@ package upstream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -33,6 +34,7 @@ type Call struct {
 // refresh keeps the previous list, so tools stay visible while an upstream is down.
 type Pool struct {
 	servers map[string]*Server
+	configs []ServerConfig
 	logger  *slog.Logger
 
 	mu    sync.RWMutex
@@ -41,10 +43,15 @@ type Pool struct {
 	changed chan struct{} // signalled (coalesced) when any tool list changes
 }
 
-// NewPool creates connections for cfgs. Nothing is contacted until Run or a call.
-func NewPool(cfgs []ServerConfig, impl *mcp.Implementation, logger *slog.Logger) *Pool {
+// NewPool creates connections for cfgs. creds supplies per-user and client-credential
+// tokens and may be nil if no server needs them. Nothing is contacted until Run or a call.
+func NewPool(cfgs []ServerConfig, impl *mcp.Implementation, creds Credentials, logger *slog.Logger) *Pool {
+	if creds == nil {
+		creds = noCredentials{}
+	}
 	p := &Pool{
 		servers: make(map[string]*Server, len(cfgs)),
+		configs: cfgs,
 		logger:  logger,
 		tools:   make(map[string][]*mcp.Tool, len(cfgs)),
 		changed: make(chan struct{}, 1),
@@ -56,9 +63,21 @@ func NewPool(cfgs []ServerConfig, impl *mcp.Implementation, logger *slog.Logger)
 		ForceAttemptHTTP2:   true,
 	}
 	for _, cfg := range cfgs {
-		p.servers[cfg.Name] = newServer(cfg, impl, base, logger)
+		p.servers[cfg.Name] = newServer(cfg, impl, base, creds, logger)
 	}
 	return p
+}
+
+// Configs returns the server definitions.
+func (p *Pool) Configs() []ServerConfig { return p.configs }
+
+// Config returns one server's definition.
+func (p *Pool) Config(name string) (ServerConfig, bool) {
+	s, ok := p.servers[name]
+	if !ok {
+		return ServerConfig{}, false
+	}
+	return s.cfg, true
 }
 
 // Changes is signalled whenever the combined tool list changes.
@@ -90,10 +109,28 @@ func (p *Pool) watch(ctx context.Context, s *Server, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.evictIdle()
 		case <-s.refresh:
 		}
 		p.refreshOne(ctx, s)
 	}
+}
+
+// RequestRefresh asks for a server's tool list to be refetched soon, e.g. after the first
+// user connected their account to a per-user server.
+func (p *Pool) RequestRefresh(server string) {
+	if s, ok := p.servers[server]; ok {
+		s.requestRefresh()
+	}
+}
+
+// connectPlaceholder stands in for a per-user server's tools until someone connects.
+func connectPlaceholder(server string) []*mcp.Tool {
+	return []*mcp.Tool{{
+		Name:        ConnectTool,
+		Description: "Connect your " + server + " account to Drawbridge. Call this to get the sign-in link; the server's tools appear once connected.",
+		InputSchema: map[string]any{"type": "object"},
+	}}
 }
 
 // RefreshAll refetches every tool list in parallel and waits for the results.
@@ -109,6 +146,15 @@ func (p *Pool) refreshOne(ctx context.Context, s *Server) {
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
 	tools, err := s.ListTools(ctx)
+	if errors.Is(err, errNoLister) {
+		p.mu.RLock()
+		_, known := p.tools[s.Name()]
+		p.mu.RUnlock()
+		if known {
+			return // keep the tools listed earlier
+		}
+		tools, err = connectPlaceholder(s.Name()), nil
+	}
 	if err != nil {
 		p.logger.Warn("tool list refresh failed; keeping last known list", "upstream", s.Name(), "err", err)
 		return
@@ -146,7 +192,7 @@ func (p *Pool) CallTool(ctx context.Context, c Call) (*mcp.CallToolResult, error
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownServer, c.Server)
 	}
-	return s.CallTool(ctx, c.Tool, c.Arguments)
+	return s.CallTool(ctx, c.Identity, c.Tool, c.Arguments)
 }
 
 // Close ends all upstream sessions.
