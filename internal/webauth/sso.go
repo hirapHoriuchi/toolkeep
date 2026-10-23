@@ -122,6 +122,10 @@ type idClaims struct {
 	Email             string `json:"email"`
 	EmailVerified     *bool  `json:"email_verified"`
 	PreferredUsername string `json:"preferred_username"`
+	// Microsoft Entra ID: idp is set for guests and other external accounts; xms_edov
+	// says the domain of email is verified by the tenant.
+	IDP                 string `json:"idp"`
+	EmailDomainVerified *bool  `json:"xms_edov"`
 }
 
 func (s *Service) ssoCallback(w http.ResponseWriter, r *http.Request) {
@@ -169,26 +173,13 @@ func (s *Service) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		s.opts.UI.Error(w, r, http.StatusUnauthorized, "err.sso")
 		return
 	}
-	email, ok := emailFrom(p.Kind, claims)
-	if !ok {
-		s.opts.UI.Error(w, r, http.StatusForbidden, "err.verified")
+	u, err := s.resolveUser(r, p, idToken.Subject, claims)
+	if err != nil {
+		s.opts.Logger.Info("single sign-on refused", "provider", p.Name, "reason", err)
+		s.opts.UI.Error(w, r, http.StatusForbidden, ssoErrorKey(err))
 		return
 	}
-
-	u, err := s.opts.Store.UserByEmail(r.Context(), email)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && !u.Active()) {
-		s.opts.Logger.Info("sign-in by unregistered or disabled user", "email", email, "provider", p.Name)
-		s.opts.UI.Error(w, r, http.StatusForbidden, "err.unknown")
-		return
-	} else if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if u.IsRoot {
-		s.opts.UI.Error(w, r, http.StatusForbidden, "err.root")
-		return
-	}
-	if err := s.startSession(w, r, u.ID, false); err != nil {
+	if err := s.startSession(w, r, u.ID, store.SessionAuthenticated); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -196,13 +187,77 @@ func (s *Service) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, safeNext(st.Next), http.StatusSeeOther)
 }
 
-// emailFrom extracts the address to match against registered users. Google and generic
-// OIDC providers must mark it verified. Microsoft Entra ID omits email_verified; there
-// the issuer is pinned to one tenant whose addresses the organisation controls.
+var (
+	errUnverified = errors.New("the identity provider did not vouch for the e-mail address")
+	errUnknown    = errors.New("no active registered user")
+	errRootSSO    = errors.New("root cannot use single sign-on")
+	errRelinked   = errors.New("the user is linked to a different account at this provider")
+)
+
+func ssoErrorKey(err error) string {
+	switch {
+	case errors.Is(err, errUnverified):
+		return "err.verified"
+	case errors.Is(err, errRootSSO):
+		return "err.root"
+	default:
+		return "err.unknown"
+	}
+}
+
+// resolveUser maps a verified ID token to a registered user. A provider account that
+// signed in before is found by its immutable issuer and subject. Otherwise the user is
+// matched by a trustworthy e-mail address and the account is linked to them, so a later
+// change of e-mail at the provider cannot take over another user.
+func (s *Service) resolveUser(r *http.Request, p store.Provider, subject string, c idClaims) (store.User, error) {
+	ctx := r.Context()
+	u, err := s.opts.Store.UserByIdentity(ctx, p.Issuer, subject)
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound):
+		email, ok := emailFrom(p.Kind, c)
+		if !ok {
+			return store.User{}, errUnverified
+		}
+		if u, err = s.opts.Store.UserByEmail(ctx, email); errors.Is(err, store.ErrNotFound) {
+			return store.User{}, fmt.Errorf("%w: %s", errUnknown, email)
+		} else if err != nil {
+			return store.User{}, err
+		}
+		if u.IsRoot {
+			return store.User{}, errRootSSO
+		}
+		switch err := s.opts.Store.LinkIdentity(ctx, u.ID, p.Issuer, subject); {
+		case errors.Is(err, store.ErrIdentityMismatch), errors.Is(err, store.ErrConflict):
+			return store.User{}, fmt.Errorf("%w: %s", errRelinked, email)
+		case err != nil:
+			return store.User{}, err
+		}
+		s.opts.Logger.Info("linked identity provider account", "user", u.ID, "provider", p.Name)
+	default:
+		return store.User{}, err
+	}
+	if u.IsRoot {
+		return store.User{}, errRootSSO
+	}
+	if !u.Active() {
+		return store.User{}, fmt.Errorf("%w: %s is disabled", errUnknown, u.Email)
+	}
+	return u, nil
+}
+
+// emailFrom extracts the address to match against registered users on first sign-in.
+// Google and generic OIDC providers must mark it verified. For Microsoft Entra ID, which
+// has no email_verified, guests and external accounts are refused, and the address is
+// taken from email only if the tenant verified its domain, otherwise from the user
+// principal name, which for members always uses a verified domain of the tenant.
 func emailFrom(kind string, c idClaims) (string, bool) {
 	switch kind {
 	case store.ProviderMicrosoft:
-		if c.Email != "" {
+		if c.IDP != "" {
+			return "", false
+		}
+		if c.Email != "" && c.EmailDomainVerified != nil && *c.EmailDomainVerified {
 			return c.Email, true
 		}
 		if strings.Contains(c.PreferredUsername, "@") {
