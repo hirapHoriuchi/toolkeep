@@ -17,6 +17,7 @@ const envPrefix = "DRAWBRIDGE_"
 const (
 	DefaultListenAddr      = ":8080"
 	DefaultShutdownTimeout = 15 * time.Second
+	DefaultUpstreamRefresh = 5 * time.Minute
 )
 
 // Config holds all runtime settings.
@@ -26,6 +27,8 @@ type Config struct {
 	CacheURL        string        // DRAWBRIDGE_CACHE_URL (required, redis:// or rediss://)
 	ShutdownTimeout time.Duration // DRAWBRIDGE_SHUTDOWN_TIMEOUT
 	LogLevel        slog.Level    // DRAWBRIDGE_LOG_LEVEL (debug|info|warn|error)
+	UpstreamsFile   string        // DRAWBRIDGE_UPSTREAMS_FILE (optional JSON file of upstream servers)
+	UpstreamRefresh time.Duration // DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL
 }
 
 // Load reads the configuration from the process environment.
@@ -42,6 +45,8 @@ func load(getenv func(string) string) (Config, error) {
 		CacheURL:        get("CACHE_URL"),
 		ShutdownTimeout: DefaultShutdownTimeout,
 		LogLevel:        slog.LevelInfo,
+		UpstreamsFile:   get("UPSTREAMS_FILE"),
+		UpstreamRefresh: DefaultUpstreamRefresh,
 	}
 
 	var errs []error
@@ -54,13 +59,24 @@ func load(getenv func(string) string) (Config, error) {
 	if cfg.CacheURL == "" {
 		errs = append(errs, missing("CACHE_URL"))
 	}
-	if v := get("SHUTDOWN_TIMEOUT"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 {
-			errs = append(errs, fmt.Errorf("%sSHUTDOWN_TIMEOUT: want a positive duration like 15s, got %q", envPrefix, v))
-		} else {
-			cfg.ShutdownTimeout = d
+	durations := []struct {
+		key string
+		dst *time.Duration
+	}{
+		{"SHUTDOWN_TIMEOUT", &cfg.ShutdownTimeout},
+		{"UPSTREAM_REFRESH_INTERVAL", &cfg.UpstreamRefresh},
+	}
+	for _, d := range durations {
+		v := get(d.key)
+		if v == "" {
+			continue
 		}
+		parsed, err := time.ParseDuration(v)
+		if err != nil || parsed <= 0 {
+			errs = append(errs, fmt.Errorf("%s%s: want a positive duration like 15s, got %q", envPrefix, d.key, v))
+			continue
+		}
+		*d.dst = parsed
 	}
 	if v := get("LOG_LEVEL"); v != "" {
 		if err := cfg.LogLevel.UnmarshalText([]byte(v)); err != nil {
