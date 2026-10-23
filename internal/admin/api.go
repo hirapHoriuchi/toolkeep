@@ -179,7 +179,10 @@ func readJSON(r *http.Request, v any) error {
 
 // fail maps store errors to HTTP answers and logs unexpected ones.
 func (a *API) fail(w http.ResponseWriter, err error) {
+	var rootOnly errRootOnly
 	switch {
+	case errors.As(err, &rootOnly):
+		writeError(w, http.StatusForbidden, rootOnly.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.Is(err, store.ErrConflict):

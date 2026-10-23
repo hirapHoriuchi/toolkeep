@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -266,17 +267,52 @@ type groupInput struct {
 // rootOnlyMessage explains refusals of changes that would affect administrative rights.
 const rootOnlyMessage = "only root can change who holds administrative rights"
 
-// groupAffectsAdmin reports whether a group carries a policy that allows or denies admin
-// actions, so that changing its members or deleting it changes administrative rights.
-func (a *API) groupAffectsAdmin(r *http.Request, id string) (bool, error) {
-	if id == "" {
-		return false, nil
+// errRootOnly refuses a change to administrative rights by someone other than root.
+type errRootOnly string
+
+func (e errRootOnly) Error() string { return string(e) }
+
+// rootOnly returns the checks for c: none for root, otherwise checks.
+func rootOnly(c caller, checks ...store.Check) []store.Check {
+	if c.user.IsRoot {
+		return nil
 	}
-	docs, err := a.opts.Store.GroupPolicies(r.Context(), id)
-	if err != nil {
-		return false, err
+	return checks
+}
+
+// groupNotAdmin refuses changes to a group that carries a policy allowing or denying
+// admin actions: changing its members or deleting it changes administrative rights.
+func groupNotAdmin(id string) store.Check {
+	return func(ctx context.Context, q store.Querier) error {
+		if id == "" {
+			return nil
+		}
+		docs, err := store.GroupPolicies(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(docs, func(d json.RawMessage) bool { return access.MentionsAdmin(d) }) {
+			return errRootOnly(rootOnlyMessage)
+		}
+		return nil
 	}
-	return slices.ContainsFunc(docs, func(d json.RawMessage) bool { return access.MentionsAdmin(d) }), nil
+}
+
+// policyNotAdmin refuses changes involving a stored policy about administration.
+func policyNotAdmin(id, message string) store.Check {
+	return func(ctx context.Context, q store.Querier) error {
+		if id == "" {
+			return nil
+		}
+		doc, err := store.PolicyDocument(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if access.MentionsAdmin(doc) {
+			return errRootOnly(message)
+		}
+		return nil
+	}
 }
 
 func (a *API) saveGroup(w http.ResponseWriter, r *http.Request, c caller) {
@@ -293,16 +329,8 @@ func (a *API) saveGroup(w http.ResponseWriter, r *http.Request, c caller) {
 	if in.Members == nil {
 		in.Members = []string{}
 	}
-	if !c.user.IsRoot {
-		if admin, err := a.groupAffectsAdmin(r, r.PathValue("id")); err != nil {
-			a.fail(w, err)
-			return
-		} else if admin {
-			writeError(w, http.StatusForbidden, rootOnlyMessage)
-			return
-		}
-	}
-	id, err := a.opts.Store.SaveGroup(r.Context(), r.PathValue("id"), in.Name, in.Description, in.Members)
+	id, err := a.opts.Store.SaveGroup(r.Context(), r.PathValue("id"), in.Name, in.Description, in.Members,
+		rootOnly(c, groupNotAdmin(r.PathValue("id")))...)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -312,16 +340,7 @@ func (a *API) saveGroup(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (a *API) deleteGroup(w http.ResponseWriter, r *http.Request, c caller) {
-	if !c.user.IsRoot {
-		if admin, err := a.groupAffectsAdmin(r, r.PathValue("id")); err != nil {
-			a.fail(w, err)
-			return
-		} else if admin {
-			writeError(w, http.StatusForbidden, rootOnlyMessage)
-			return
-		}
-	}
-	if err := a.opts.Store.DeleteGroup(r.Context(), r.PathValue("id")); err != nil {
+	if err := a.opts.Store.DeleteGroup(r.Context(), r.PathValue("id"), rootOnly(c, groupNotAdmin(r.PathValue("id")))...); err != nil {
 		a.fail(w, err)
 		return
 	}
@@ -346,18 +365,6 @@ type policyInput struct {
 	Document    json.RawMessage `json:"document"`
 }
 
-// policyAffectsAdmin reports whether an existing policy allows or denies admin actions.
-func (a *API) policyAffectsAdmin(r *http.Request, id string) (bool, error) {
-	if id == "" {
-		return false, nil
-	}
-	doc, err := a.opts.Store.PolicyDocument(r.Context(), id)
-	if err != nil {
-		return false, err
-	}
-	return access.MentionsAdmin(doc), nil
-}
-
 func (a *API) savePolicy(w http.ResponseWriter, r *http.Request, c caller) {
 	var in policyInput
 	if err := readJSON(r, &in); err != nil {
@@ -375,18 +382,13 @@ func (a *API) savePolicy(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Policies about administration, before or after the change, are root's alone:
 	// otherwise a partial administrator could write themselves a wider one.
-	if !c.user.IsRoot {
-		admin, err := a.policyAffectsAdmin(r, r.PathValue("id"))
-		if err != nil {
-			a.fail(w, err)
-			return
-		}
-		if admin || access.MentionsAdmin(in.Document) {
-			writeError(w, http.StatusForbidden, "only root can write policies about administration")
-			return
-		}
+	const message = "only root can write policies about administration"
+	if !c.user.IsRoot && access.MentionsAdmin(in.Document) {
+		writeError(w, http.StatusForbidden, message)
+		return
 	}
-	id, err := a.opts.Store.SavePolicy(r.Context(), r.PathValue("id"), in.Name, in.Description, in.Document)
+	id, err := a.opts.Store.SavePolicy(r.Context(), r.PathValue("id"), in.Name, in.Description, in.Document,
+		rootOnly(c, policyNotAdmin(r.PathValue("id"), message))...)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -396,16 +398,8 @@ func (a *API) savePolicy(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (a *API) deletePolicy(w http.ResponseWriter, r *http.Request, c caller) {
-	if !c.user.IsRoot {
-		if admin, err := a.policyAffectsAdmin(r, r.PathValue("id")); err != nil {
-			a.fail(w, err)
-			return
-		} else if admin {
-			writeError(w, http.StatusForbidden, "only root can delete policies about administration")
-			return
-		}
-	}
-	if err := a.opts.Store.DeletePolicy(r.Context(), r.PathValue("id")); err != nil {
+	if err := a.opts.Store.DeletePolicy(r.Context(), r.PathValue("id"),
+		rootOnly(c, policyNotAdmin(r.PathValue("id"), "only root can delete policies about administration"))...); err != nil {
 		a.fail(w, err)
 		return
 	}
@@ -448,16 +442,8 @@ func (a *API) setAttachment(w http.ResponseWriter, r *http.Request, c caller) {
 	c.event.Details = map[string]any{"principalType": in.PrincipalType, "principalId": in.PrincipalID, "attached": in.Attached}
 	// Attaching or detaching a policy about administration changes who administers
 	// Drawbridge (a detached Deny widens rights too); only root may do that.
-	if !c.user.IsRoot {
-		if admin, err := a.policyAffectsAdmin(r, in.PolicyID); err != nil {
-			a.fail(w, err)
-			return
-		} else if admin {
-			writeError(w, http.StatusForbidden, rootOnlyMessage)
-			return
-		}
-	}
-	err := a.opts.Store.SetAttachment(r.Context(), store.Attachment{PolicyID: in.PolicyID, PrincipalType: in.PrincipalType, PrincipalID: in.PrincipalID}, in.Attached)
+	err := a.opts.Store.SetAttachment(r.Context(), store.Attachment{PolicyID: in.PolicyID, PrincipalType: in.PrincipalType, PrincipalID: in.PrincipalID}, in.Attached,
+		rootOnly(c, policyNotAdmin(in.PolicyID, rootOnlyMessage))...)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -687,20 +673,19 @@ func (a *API) saveProvider(w http.ResponseWriter, r *http.Request, c caller) {
 		pi.SealSecret = func(id string) []byte { return a.opts.SealProviderSecret(id, in.ClientSecret) }
 	}
 	id := r.PathValue("id")
+	const trustMessage = "only root can add identity providers or change whom they trust; you may rename or disable them"
+	if !c.user.IsRoot && id == "" {
+		writeError(w, http.StatusForbidden, trustMessage)
+		return
+	}
+	var checks []func(store.Provider) error
 	if !c.user.IsRoot {
-		trusted := false
-		if id != "" {
-			old, err := a.opts.Store.Provider(r.Context(), id)
-			if err != nil {
-				a.fail(w, err)
-				return
+		checks = append(checks, func(old store.Provider) error {
+			if trustChange(old, pi, in.ClientSecret != "") {
+				return errRootOnly(trustMessage)
 			}
-			trusted = !trustChange(old, pi, in.ClientSecret != "")
-		}
-		if !trusted {
-			writeError(w, http.StatusForbidden, "only root can add identity providers or change whom they trust; you may rename or disable them")
-			return
-		}
+			return nil
+		})
 	}
 	if id == "" {
 		if in.ClientSecret == "" {
@@ -713,7 +698,7 @@ func (a *API) saveProvider(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		id = p.ID
-	} else if err := a.opts.Store.UpdateProvider(r.Context(), id, pi); err != nil {
+	} else if err := a.opts.Store.UpdateProvider(r.Context(), id, pi, checks...); err != nil {
 		a.fail(w, err)
 		return
 	}
