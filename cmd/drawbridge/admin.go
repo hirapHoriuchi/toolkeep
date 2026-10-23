@@ -18,7 +18,9 @@ const usersUsage = `usage:
   drawbridge users add <email> [display name]
   drawbridge users list
   drawbridge users disable <email>
-  drawbridge users enable <email>`
+  drawbridge users enable <email>
+  drawbridge users unlink <email>   forget the user's single sign-on accounts, e.g. after
+                                    their account was recreated at the identity provider`
 
 func runUsers(ctx context.Context, args []string) error {
 	if len(args) == 0 {
@@ -65,6 +67,18 @@ func runUsers(ctx context.Context, args []string) error {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", u.Email, u.DisplayName, role, status, u.ID)
 		}
 		return tw.Flush()
+	case "unlink":
+		if len(args) != 2 {
+			return errors.New(usersUsage)
+		}
+		u, err := db.UserByEmail(ctx, args[1])
+		if err != nil {
+			return fmt.Errorf("%s: %w", args[1], err)
+		}
+		if err := db.UnlinkIdentities(ctx, u.ID); err != nil {
+			return err
+		}
+		fmt.Printf("unlinked %s; their next sign-in links the account they use\n", u.Email)
 	case "disable", "enable":
 		if len(args) != 2 {
 			return errors.New(usersUsage)
@@ -164,11 +178,21 @@ func runProviders(ctx context.Context, args []string) error {
 
 const rootUsage = `usage:
   drawbridge root create -email ADDRESS -password-env VAR
+  drawbridge root reset -password-env VAR [-remove-factors]
 
-Creates the root account without the setup page, for automated installs. Use a shared
-mailbox such as a mailing list. The password is read from the named environment variable.`
+create makes the root account without the setup page, for automated installs. Use a
+shared mailbox such as a mailing list.
+
+reset is the last resort when root's password or second factors are lost. It sets a new
+password, clears lockouts and signs root out everywhere. With -remove-factors it also
+deletes every second factor, so root registers a new one at the next sign-in.
+
+Passwords are read from the named environment variable.`
 
 func runRoot(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "reset" {
+		return runRootReset(ctx, args[1:])
+	}
 	if len(args) == 0 || args[0] != "create" {
 		return errors.New(rootUsage)
 	}
@@ -199,5 +223,33 @@ func runRoot(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Printf("created root %s; sign in and register a second factor\n", u.Email)
+	return nil
+}
+
+func runRootReset(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("root reset", flag.ContinueOnError)
+	passwordEnv := fs.String("password-env", "", "environment variable holding the new password")
+	removeFactors := fs.Bool("remove-factors", false, "delete every second factor of root")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	hash, err := secret.HashPassword(os.Getenv(*passwordEnv))
+	if err != nil {
+		return err
+	}
+	_, db, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	u, err := db.ResetRoot(ctx, hash, *removeFactors)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("reset root %s: new password set, signed out everywhere", u.Email)
+	if *removeFactors {
+		fmt.Print(", second factors removed")
+	}
+	fmt.Println()
 	return nil
 }
