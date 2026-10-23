@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
@@ -190,6 +191,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("user connected an upstream account", "upstream", cfg.Name, "user", u.ID)
+	s.opts.Audit.Record(audit.Event{ActorID: u.ID, ActorEmail: u.Email, Action: "connection.connect", Target: cfg.Name, Remote: audit.RemoteAddr(r)})
 	s.servers.RefreshUser(u.ID)
 	s.opts.UI.Render(w, r, http.StatusOK, "connected", ui.Page{Title: "conn.done", Data: map[string]string{"Server": cfg.Name}})
 }
@@ -242,6 +244,7 @@ func (s *Service) saveHeaders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("user saved upstream credentials", "upstream", cfg.Name, "user", u.ID)
+	s.opts.Audit.Record(audit.Event{ActorID: u.ID, ActorEmail: u.Email, Action: "connection.keys", Target: cfg.Name, Remote: audit.RemoteAddr(r)})
 	s.servers.RefreshUser(u.ID)
 	http.Redirect(w, r, "/connections", http.StatusSeeOther)
 }
@@ -256,6 +259,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("user disconnected an upstream account", "upstream", r.PathValue("server"), "user", u.ID)
+	s.opts.Audit.Record(audit.Event{ActorID: u.ID, ActorEmail: u.Email, Action: "connection.disconnect", Target: r.PathValue("server"), Remote: audit.RemoteAddr(r)})
 	s.servers.RefreshUser(u.ID)
 	http.Redirect(w, r, "/connections", http.StatusSeeOther)
 }

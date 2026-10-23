@@ -18,6 +18,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
@@ -40,6 +41,8 @@ type Options struct {
 	Logger *slog.Logger
 	// HTTPClient reaches upstream authorization servers; it should honour the proxy.
 	HTTPClient *http.Client
+	// Audit records connections and disconnections; nil records nothing.
+	Audit *audit.Recorder
 }
 
 // Servers is the upstream registry the service works with (an *upstream.Pool).
