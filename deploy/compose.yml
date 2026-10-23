@@ -21,9 +21,13 @@ services:
       DRAWBRIDGE_SMTP_URL: ${DRAWBRIDGE_SMTP_URL:-}
       DRAWBRIDGE_SMTP_FROM: ${DRAWBRIDGE_SMTP_FROM:-}
       DRAWBRIDGE_UPSTREAMS_FILE: ${DRAWBRIDGE_UPSTREAMS_FILE:-}
+      # Audit events older than this move to compressed files in the audit volume.
+      DRAWBRIDGE_AUDIT_RETENTION_DAYS: ${DRAWBRIDGE_AUDIT_RETENTION_DAYS:-365}
       # Outbound proxy for identity providers, client metadata and upstream MCP servers.
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       NO_PROXY: ${NO_PROXY:-}
+    volumes:
+      - audit:/var/lib/drawbridge/audit
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,3 +62,4 @@ services:
 
 volumes:
   pgdata:
+  audit:
