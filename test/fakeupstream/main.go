@@ -23,6 +23,13 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", fakeupstream.Handler(os.Getenv("FAKE_UPSTREAM_TOKEN")))
+	// Per-user endpoints and their fake authorization server; the issuer is the URL the
+	// gateway reaches this server at.
+	issuer := os.Getenv("FAKE_UPSTREAM_ISSUER")
+	if issuer == "" {
+		issuer = "http://fakeupstream:9000"
+	}
+	mux.Handle("/", fakeupstream.NewProtected(issuer).Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	srv := &http.Server{Addr: ":9000", Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
