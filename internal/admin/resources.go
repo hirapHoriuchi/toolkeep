@@ -18,6 +18,55 @@ import (
 	"drawbridge/internal/webauth"
 )
 
+// --- directory ---
+
+// directory lists the names of users, groups and tool sets for pickers and labels, so
+// that each page needs only its own permission: someone managing policies can pick a
+// group to attach to without being allowed to manage groups.
+func (a *API) directory(w http.ResponseWriter, r *http.Request, _ caller) {
+	users, err := a.opts.Store.ListUsers(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	d, err := a.opts.Store.LoadAccess(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	type user struct {
+		ID       string `json:"id"`
+		Email    string `json:"email"`
+		Root     bool   `json:"root"`
+		Disabled bool   `json:"disabled"`
+	}
+	type named struct {
+		ID          string
+		Name        string
+		Description string
+		PolicyID    string `json:"policyId,omitempty"`
+	}
+	policyIDs := map[string]string{}
+	for _, p := range d.Policies {
+		policyIDs[p.Name] = p.ID
+	}
+	out := struct {
+		Users    []user  `json:"users"`
+		Groups   []named `json:"groups"`
+		Toolsets []named `json:"toolsets"`
+	}{Users: []user{}, Groups: []named{}, Toolsets: []named{}}
+	for _, u := range users {
+		out.Users = append(out.Users, user{ID: u.ID, Email: u.Email, Root: u.IsRoot, Disabled: !u.Active()})
+	}
+	for _, g := range d.Groups {
+		out.Groups = append(out.Groups, named{ID: g.ID, Name: g.Name, Description: g.Description})
+	}
+	for _, t := range d.Toolsets {
+		out.Toolsets = append(out.Toolsets, named{ID: t.ID, Name: t.Name, Description: t.Description, PolicyID: policyIDs[store.ToolsetPolicyName(t.Name)]})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // --- servers ---
 
 func (a *API) listServers(w http.ResponseWriter, r *http.Request, _ caller) {

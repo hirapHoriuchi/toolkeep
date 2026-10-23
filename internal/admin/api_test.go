@@ -147,6 +147,13 @@ func TestPartialAdmin(t *testing.T) {
 	if code := e.do(s, "GET", "/api/admin/servers", nil, nil); code != http.StatusForbidden {
 		t.Errorf("servers without permission: %d", code)
 	}
+	// Names for pickers are available without managing users.
+	var dir struct {
+		Users []struct{ Email string }
+	}
+	if code := e.do(s, "GET", "/api/admin/directory", nil, &dir); code != http.StatusOK || len(dir.Users) == 0 {
+		t.Errorf("directory: %d %+v", code, dir)
+	}
 
 	// Granting AdministratorAccess is reserved for root.
 	var policies []store.Policy

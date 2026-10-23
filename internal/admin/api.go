@@ -145,6 +145,7 @@ func badRequest(w http.ResponseWriter, err error) {
 func (a *API) routes() {
 	m := a.mux
 	m.HandleFunc("GET /api/admin/me", a.guard("", a.me))
+	m.HandleFunc("GET /api/admin/directory", a.guard("", a.directory))
 
 	m.HandleFunc("GET /api/admin/servers", a.guard(access.ActionManageServers, a.listServers))
 	m.HandleFunc("POST /api/admin/servers", a.guard(access.ActionManageServers, a.saveServer))
