@@ -10,6 +10,7 @@ import (
 	"drawbridge/internal/access"
 	"drawbridge/internal/cache"
 	"drawbridge/internal/config"
+	"drawbridge/internal/connections"
 	"drawbridge/internal/mcpproxy"
 	"drawbridge/internal/notify"
 	"drawbridge/internal/oauthserver"
@@ -89,15 +90,30 @@ func runServe(ctx context.Context) error {
 		}
 	}
 	impl := &mcp.Implementation{Name: "drawbridge", Version: version}
-	pool := upstream.NewPool(upstreams, impl, logger)
+	conns := connections.New(connections.Options{
+		Store: db, Box: box, Auth: web, UI: pages, PublicURL: cfg.PublicURL,
+		MCPURL: cfg.PublicURL.String() + server.MCPPath, Logger: logger, HTTPClient: outbound,
+	})
+	pool := upstream.NewPool(upstreams, impl, conns, logger)
 	defer pool.Close()
+	conns.SetServers(pool)
 
 	rules := access.NewEngine(db, logger)
 	if err := rules.Reload(ctx); err != nil {
 		return err
 	}
 	gw := mcpproxy.New(mcpproxy.Options{
-		Implementation: impl, Caller: pool, Authorizer: rules, Identity: oauthserver.Identity, Logger: logger,
+		Implementation: impl, Caller: pool, Authorizer: rules, Identity: oauthserver.Identity,
+		ConnectURL: conns.ConnectURL, Logger: logger,
+	})
+	// The settings page lists the per-user servers a user may use at least one tool of.
+	conns.SetVisible(func(userID, srv string) bool {
+		for _, t := range pool.Tools()[srv] {
+			if rules.CanUseTool(userID, mcpproxy.Entry{Server: srv, Original: t.Name}) {
+				return true
+			}
+		}
+		return false
 	})
 	// Re-evaluate every connected user when the rules change; clients are told through
 	// notifications/tools/list_changed.
@@ -126,6 +142,7 @@ func runServe(ctx context.Context) error {
 	mux.Handle("GET /static/", ui.Static())
 	web.Routes(mux)
 	oauth.Routes(mux)
+	conns.Routes(mux)
 	mux.Handle(server.MCPPath, oauth.Protect(gw.Handler()))
 
 	// MCP and the OAuth client endpoints are called by applications with bearer tokens or
