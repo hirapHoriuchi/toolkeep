@@ -5,6 +5,19 @@
       "url": "http://fakeupstream:9000/mcp",
       "timeout": "2s",
       "secretHeaders": { "Authorization": "FAKE_UPSTREAM_AUTH" }
+    },
+    {
+      "name": "fakeauth",
+      "url": "http://fakeupstream:9000/mcp-oauth",
+      "auth": { "type": "oauth_user" }
+    },
+    {
+      "name": "fakekey",
+      "url": "http://fakeupstream:9000/mcp-key",
+      "auth": {
+        "type": "user_headers",
+        "fields": [{ "header": "X-Api-Key", "label": "API key", "secret": true }]
+      }
     }
   ]
 }

@@ -10,7 +10,7 @@
     {
       "name": "FakeTools",
       "document": { "statements": [
-        { "effect": "Allow", "actions": ["mcp:CallTool"], "resources": ["mgw:server/fake"] }
+        { "effect": "Allow", "actions": ["mcp:CallTool"], "resources": ["mgw:server/fake", "mgw:server/fakeauth", "mgw:server/fakekey"] }
       ] }
     },
     {
