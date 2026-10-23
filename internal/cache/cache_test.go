@@ -55,3 +55,33 @@ func TestCheckHonoursDeadline(t *testing.T) {
 		t.Errorf("Open took %v, want about %v", elapsed, deadline)
 	}
 }
+
+func TestPublishSubscribe(t *testing.T) {
+	url := os.Getenv("DRAWBRIDGE_TEST_CACHE_URL")
+	if url == "" {
+		t.Skip("DRAWBRIDGE_TEST_CACHE_URL not set")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	channel := "drawbridge:test:" + time.Now().Format(time.RFC3339Nano)
+	notify := c.Subscribe(ctx, channel)
+	// The subscription is established asynchronously; publish until it is seen.
+	deadline := time.After(5 * time.Second)
+	for {
+		if err := c.Publish(ctx, channel); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-notify:
+			return
+		case <-time.After(100 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("notification not received")
+		}
+	}
+}

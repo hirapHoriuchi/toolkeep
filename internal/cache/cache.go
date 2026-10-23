@@ -35,3 +35,34 @@ func (c *Cache) Close() error { return c.client.Close() }
 
 // Check reports whether the cache is reachable.
 func (c *Cache) Check(ctx context.Context) error { return c.client.Ping(ctx).Err() }
+
+// Publish sends a change notification on channel to every subscribed replica.
+func (c *Cache) Publish(ctx context.Context, channel string) error {
+	return c.client.Publish(ctx, channel, "changed").Err()
+}
+
+// Subscribe returns a channel that fires (coalesced) whenever a notification arrives on
+// channel, until ctx ends. Delivery is best effort; callers should also poll.
+func (c *Cache) Subscribe(ctx context.Context, channel string) <-chan struct{} {
+	out := make(chan struct{}, 1)
+	ps := c.client.Subscribe(ctx, channel)
+	go func() {
+		defer ps.Close()
+		msgs := ps.Channel()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case _, ok := <-msgs:
+				if !ok {
+					return
+				}
+				select {
+				case out <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	return out
+}
