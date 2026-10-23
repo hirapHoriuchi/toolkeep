@@ -51,7 +51,7 @@ func TestEndpoints(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv := New(":0", logger, "test", tt.checks)
+			srv := New(":0", logger, "test", tt.checks, nil)
 			rec := httptest.NewRecorder()
 			srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
 
@@ -72,7 +72,7 @@ func TestEndpoints(t *testing.T) {
 }
 
 func TestReadyzRejectsPost(t *testing.T) {
-	srv := New(":0", slog.New(slog.NewTextHandler(io.Discard, nil)), "test", nil)
+	srv := New(":0", slog.New(slog.NewTextHandler(io.Discard, nil)), "test", nil, nil)
 	rec := httptest.NewRecorder()
 	srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/readyz", nil))
 	if rec.Code != http.StatusMethodNotAllowed {

@@ -23,13 +23,19 @@ type Checker interface {
 	Check(ctx context.Context) error
 }
 
-// New builds the HTTP server.
-func New(addr string, logger *slog.Logger, version string, checks map[string]Checker) *http.Server {
+// MCPPath is where the gateway serves MCP.
+const MCPPath = "/mcp"
+
+// New builds the HTTP server. mcp may be nil when no MCP endpoint should be served.
+func New(addr string, logger *slog.Logger, version string, checks map[string]Checker, mcp http.Handler) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version})
 	})
 	mux.HandleFunc("GET /readyz", readyHandler(logger, checks))
+	if mcp != nil {
+		mux.Handle(MCPPath, mcp)
+	}
 
 	return &http.Server{
 		Addr:              addr,
