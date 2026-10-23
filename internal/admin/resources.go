@@ -94,7 +94,7 @@ type serverInput struct {
 	Secrets servers.SecretsUpdate `json:"secrets"`
 }
 
-func (a *API) saveServer(w http.ResponseWriter, r *http.Request, _ caller) {
+func (a *API) saveServer(w http.ResponseWriter, r *http.Request, c caller) {
 	var in serverInput
 	if err := readJSON(r, &in); err != nil {
 		badRequest(w, err)
@@ -103,6 +103,7 @@ func (a *API) saveServer(w http.ResponseWriter, r *http.Request, _ caller) {
 	if name := r.PathValue("name"); name != "" {
 		in.Name = name
 	}
+	c.event.Target = in.Name
 	enabled := in.Enabled == nil || *in.Enabled
 	if err := a.opts.Registry.Save(r.Context(), in.ServerConfig, in.Secrets, enabled); err != nil {
 		a.fail(w, err)
@@ -194,12 +195,13 @@ type toolsetInput struct {
 	Items       []string `json:"items"`
 }
 
-func (a *API) saveToolset(w http.ResponseWriter, r *http.Request, _ caller) {
+func (a *API) saveToolset(w http.ResponseWriter, r *http.Request, c caller) {
 	var in toolsetInput
 	if err := readJSON(r, &in); err != nil {
 		badRequest(w, err)
 		return
 	}
+	c.event.Target = in.Name
 	for _, item := range in.Items {
 		if !access.ValidToolsetItem(item) {
 			badRequest(w, fmt.Errorf("item %q must look like SERVER/TOOL (wildcards allowed) or mgw:skill/NAME", item))
@@ -283,6 +285,7 @@ func (a *API) saveGroup(w http.ResponseWriter, r *http.Request, c caller) {
 		badRequest(w, err)
 		return
 	}
+	c.event.Target, c.event.Details = in.Name, map[string]any{"members": len(in.Members)}
 	if !validName(strings.ReplaceAll(in.Name, " ", "_")) {
 		badRequest(w, errors.New("name: use letters, digits, spaces, '.', '_' or '-' (up to 64)"))
 		return
@@ -361,6 +364,7 @@ func (a *API) savePolicy(w http.ResponseWriter, r *http.Request, c caller) {
 		badRequest(w, err)
 		return
 	}
+	c.event.Target, c.event.Details = in.Name, map[string]any{"document": in.Document}
 	if !validName(in.Name) {
 		badRequest(w, errors.New("name: use letters, digits, '.', '_' or '-' (up to 64)"))
 		return
@@ -440,6 +444,8 @@ func (a *API) setAttachment(w http.ResponseWriter, r *http.Request, c caller) {
 		badRequest(w, err)
 		return
 	}
+	c.event.Target = in.PolicyID
+	c.event.Details = map[string]any{"principalType": in.PrincipalType, "principalId": in.PrincipalID, "attached": in.Attached}
 	// Attaching or detaching a policy about administration changes who administers
 	// Drawbridge (a detached Deny widens rights too); only root may do that.
 	if !c.user.IsRoot {
@@ -495,7 +501,7 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request, _ caller) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (a *API) addUser(w http.ResponseWriter, r *http.Request, _ caller) {
+func (a *API) addUser(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
 		Email       string `json:"email"`
 		DisplayName string `json:"displayName"`
@@ -504,6 +510,7 @@ func (a *API) addUser(w http.ResponseWriter, r *http.Request, _ caller) {
 		badRequest(w, err)
 		return
 	}
+	c.event.Target = in.Email
 	if _, err := mail.ParseAddress(in.Email); err != nil || strings.ContainsAny(in.Email, "<> ") {
 		badRequest(w, errors.New("enter a plain e-mail address"))
 		return
@@ -526,6 +533,7 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, c caller) {
 		badRequest(w, err)
 		return
 	}
+	c.event.Details = map[string]any{"disabled": in.Disabled, "unlinkSSO": in.Unlink}
 	id := r.PathValue("id")
 	if in.Disabled != nil {
 		if id == c.user.ID && *in.Disabled {
@@ -663,6 +671,8 @@ func (a *API) saveProvider(w http.ResponseWriter, r *http.Request, c caller) {
 		badRequest(w, err)
 		return
 	}
+	c.event.Target = strings.TrimSpace(in.Name)
+	c.event.Details = map[string]any{"kind": in.Kind, "enabled": in.Enabled, "newSecret": in.ClientSecret != ""}
 	issuer, err := webauth.IssuerFor(in.Kind, in.Tenant, in.Issuer, false)
 	if err != nil {
 		badRequest(w, err)

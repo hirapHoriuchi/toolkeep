@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"drawbridge/internal/access"
+	"drawbridge/internal/audit"
 	"drawbridge/internal/cache"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/servers"
@@ -34,6 +35,8 @@ type Options struct {
 	Logger   *slog.Logger
 	// SealProviderSecret encrypts an identity provider's client secret.
 	SealProviderSecret func(id, secret string) []byte
+	// Audit records every change made through the API; nil records nothing.
+	Audit *audit.Recorder
 }
 
 // API serves /api/admin/.
@@ -56,9 +59,42 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mux.ServeHTTP(w, r)
 }
 
-// caller is the signed-in administrator of a request.
+// caller is the signed-in administrator of a request. Handlers of changes may name
+// their target in event when the path does not (e.g. a new group's name).
 type caller struct {
-	user store.User
+	user  store.User
+	event *audit.Event
+}
+
+// statusRecorder remembers the status a handler answered with.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+// auditAction names a change after its route: "PUT /api/admin/groups/{id}" becomes
+// "admin.groups.update".
+func auditAction(r *http.Request) string {
+	verb := map[string]string{http.MethodPost: "create", http.MethodPut: "update", http.MethodPatch: "update", http.MethodDelete: "delete"}[r.Method]
+	parts := strings.Split(strings.TrimPrefix(strings.TrimPrefix(r.Pattern, r.Method+" "), "/api/admin/"), "/")
+	return "admin." + parts[0] + "." + verb
+}
+
+func pathTarget(r *http.Request) string {
+	var parts []string
+	for _, k := range []string{"name", "id", "server", "tool"} {
+		if v := r.PathValue(k); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, c caller)
@@ -72,6 +108,24 @@ func (a *API) guard(action string, h handler) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, "sign in first")
 			return
 		}
+		// Every change is audited, including refused ones; reads are not.
+		var ev *audit.Event
+		if r.Method != http.MethodGet {
+			ev = &audit.Event{ActorID: cur.User.ID, ActorEmail: cur.User.Email, Action: auditAction(r), Target: pathTarget(r), Remote: audit.RemoteAddr(r)}
+			rec := &statusRecorder{ResponseWriter: w}
+			w = rec
+			defer func() {
+				switch {
+				case rec.status == 0 || rec.status < 300:
+					ev.Outcome, ev.Notify = audit.OK, true
+				case rec.status == http.StatusForbidden:
+					ev.Outcome = audit.Denied
+				default:
+					ev.Outcome = audit.Failed
+				}
+				a.opts.Audit.Record(*ev)
+			}()
+		}
 		if !a.allowed(cur.User, access.ActionAccessUI) || (action != "" && !a.allowed(cur.User, action)) {
 			writeError(w, http.StatusForbidden, "you are not allowed to do this")
 			return
@@ -79,7 +133,10 @@ func (a *API) guard(action string, h handler) http.HandlerFunc {
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
-		h(w, r, caller{user: cur.User})
+		if ev == nil {
+			ev = &audit.Event{} // reads may set it too; it is discarded
+		}
+		h(w, r, caller{user: cur.User, event: ev})
 	}
 }
 
@@ -175,6 +232,8 @@ func (a *API) routes() {
 	m.HandleFunc("PATCH /api/admin/users/{id}", a.guard(access.ActionManageUsers, a.updateUser))
 	m.HandleFunc("GET /api/admin/users/{id}/access", a.guard(access.ActionManageUsers, a.userAccess))
 	m.HandleFunc("GET /api/admin/tool-access/{server}/{tool}", a.guard(access.ActionManageUsers, a.toolAccess))
+
+	m.HandleFunc("GET /api/admin/audit", a.guard(access.ActionViewAuditLog, a.listAudit))
 
 	m.HandleFunc("GET /api/admin/providers", a.guard(access.ActionManageSSO, a.listProviders))
 	m.HandleFunc("POST /api/admin/providers", a.guard(access.ActionManageSSO, a.saveProvider))

@@ -17,6 +17,7 @@ import (
 
 	"drawbridge/internal/access"
 	"drawbridge/internal/admin"
+	"drawbridge/internal/audit"
 	"drawbridge/internal/mcpproxy"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/servers"
@@ -57,9 +58,14 @@ func newEnv(t *testing.T) *env {
 	if err := reg.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
+	recorder := audit.NewRecorder(db, nil, logger)
+	rctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { recorder.Run(rctx); close(done) }()
+	t.Cleanup(func() { stop(); <-done })
 	api := admin.New(admin.Options{
 		Store: db, Box: box, Auth: web, Rules: rules, Registry: reg, Pool: pool, Logger: logger,
-		SealProviderSecret: web.SealProviderSecret,
+		SealProviderSecret: web.SealProviderSecret, Audit: recorder,
 	})
 	ts := httptest.NewServer(api)
 	t.Cleanup(ts.Close)
@@ -435,5 +441,44 @@ func TestUsers(t *testing.T) {
 	}
 	if code := e.do(s, "PATCH", "/api/admin/users/"+root.ID, map[string]any{"disabled": true}, nil); code != http.StatusConflict {
 		t.Errorf("disabling yourself: %d", code)
+	}
+}
+
+func TestAuditLog(t *testing.T) {
+	e := newEnv(t)
+	s := e.session(e.root())
+	if code := e.do(s, "POST", "/api/admin/groups", map[string]any{"name": "audited", "members": []string{}}, nil); code != http.StatusOK {
+		t.Fatalf("create group: %d", code)
+	}
+	type page struct {
+		Events []store.AuditEvent
+		More   bool
+	}
+	var got page
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.do(s, "GET", "/api/admin/audit?action=admin.groups", nil, &got)
+		if len(got.Events) > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if len(got.Events) != 1 {
+		t.Fatalf("events = %+v", got.Events)
+	}
+	ev := got.Events[0]
+	if ev.Action != "admin.groups.create" || ev.Target != "audited" || ev.ActorEmail != "root@example.com" || ev.Outcome != audit.OK {
+		t.Errorf("event = %+v", ev)
+	}
+
+	// Viewing the log needs its own permission.
+	u, _ := e.db.CreateUser(ctx, "viewer@example.com", "")
+	_ = e.db.ApplyAccess(ctx, store.AccessConfig{
+		Policies:    []store.PolicyConfig{{Name: "UIOnly", Document: json.RawMessage(`{"statements":[{"effect":"Allow","actions":["admin:AccessUI"],"resources":["mgw:admin"]}]}`)}},
+		Attachments: []store.AttachmentConfig{{Policy: "UIOnly", User: u.Email}},
+	}, false)
+	_ = e.rules.Reload(ctx)
+	if code := e.do(e.session(u), "GET", "/api/admin/audit", nil, nil); code != http.StatusForbidden {
+		t.Errorf("audit without admin:ViewAuditLog: %d", code)
 	}
 }
