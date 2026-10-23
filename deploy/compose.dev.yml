@@ -1,6 +1,8 @@
 # Development overrides: build from source and run tests in containers.
 #   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env up --build
 #   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm test
+#   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm e2e
+#   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm load
 services:
   drawbridge:
     image: drawbridge:dev
@@ -8,24 +10,75 @@ services:
       context: ..
       args:
         VERSION: dev
+    environment:
+      DRAWBRIDGE_UPSTREAMS_FILE: /etc/drawbridge/upstreams.json
+      FAKE_UPSTREAM_AUTH: Bearer ${FAKE_UPSTREAM_TOKEN}
+    volumes:
+      - ./dev-upstreams.json:/etc/drawbridge/upstreams.json:ro
+    depends_on:
+      fakeupstream:
+        condition: service_healthy
+
+  # Test-only MCP server; connects to nothing.
+  fakeupstream:
+    image: drawbridge-fakeupstream:dev
+    build:
+      context: ..
+      dockerfile: test/fakeupstream/Dockerfile
+    environment:
+      FAKE_UPSTREAM_TOKEN: ${FAKE_UPSTREAM_TOKEN}
 
   test:
     image: golang:1.27
     working_dir: /src
     profiles: ["test"]
-    volumes:
+    volumes: &gosrc
       - ..:/src
       - gomod:/go/pkg/mod
       - gobuild:/root/.cache/go-build
     environment:
       DRAWBRIDGE_TEST_DATABASE_URL: postgres://drawbridge@postgres:5432/drawbridge?sslmode=disable
-      PGPASSWORD: ${POSTGRES_PASSWORD}
       DRAWBRIDGE_TEST_CACHE_URL: redis://valkey:6379/0
+      PGPASSWORD: ${POSTGRES_PASSWORD}
     command: ["sh", "-c", "go vet ./... && go test -race ./..."]
     depends_on:
       postgres:
         condition: service_healthy
       valkey:
+        condition: service_healthy
+
+  # End-to-end tests against the running gateway.
+  e2e:
+    image: golang:1.27
+    working_dir: /src
+    profiles: ["e2e"]
+    volumes: *gosrc
+    environment:
+      DRAWBRIDGE_E2E_URL: http://drawbridge:8080/mcp
+    command: ["go", "test", "-count=1", "-v", "./test/e2e/"]
+    depends_on:
+      drawbridge:
+        condition: service_healthy
+
+  # Load test: many concurrent sessions through the gateway versus direct to the upstream.
+  load:
+    image: golang:1.27
+    working_dir: /src
+    profiles: ["load"]
+    volumes: *gosrc
+    environment:
+      FAKE_UPSTREAM_AUTH: Bearer ${FAKE_UPSTREAM_TOKEN}
+    command:
+      - go
+      - run
+      - ./test/load
+      - -gateway=http://drawbridge:8080/mcp
+      - -direct=http://fakeupstream:9000/mcp
+      - -sessions=${LOAD_SESSIONS:-1000}
+      - -calls=${LOAD_CALLS:-20}
+      - -interval=${LOAD_INTERVAL:-0s}
+    depends_on:
+      drawbridge:
         condition: service_healthy
 
 volumes:

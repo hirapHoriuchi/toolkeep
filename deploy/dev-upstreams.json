@@ -1,0 +1,10 @@
+{
+  "servers": [
+    {
+      "name": "fake",
+      "url": "http://fakeupstream:9000/mcp",
+      "timeout": "2s",
+      "secretHeaders": { "Authorization": "FAKE_UPSTREAM_AUTH" }
+    }
+  ]
+}
