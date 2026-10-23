@@ -311,13 +311,49 @@ func TestServerRegistration(t *testing.T) {
 		t.Errorf("reserved header: %d", code)
 	}
 	// Editing without secrets keeps them.
-	if code := e.do(s, "PUT", "/api/admin/servers/wiki", map[string]any{"url": "https://wiki.test/v2"}, nil); code != http.StatusOK {
+	if code := e.do(s, "PUT", "/api/admin/servers/wiki", map[string]any{"url": "https://wiki.test/mcp", "timeout": "10s"}, nil); code != http.StatusOK {
 		t.Fatalf("edit: %d", code)
 	}
 	e.do(s, "GET", "/api/admin/servers", nil, &list)
 	raw, _ = json.Marshal(list)
-	if !strings.Contains(string(raw), "Authorization") || !strings.Contains(string(raw), "wiki.test/v2") {
+	if !strings.Contains(string(raw), `"secretHeaderKeys":["Authorization"]`) {
 		t.Errorf("after edit: %s", raw)
+	}
+	// Moving the server elsewhere drops its secrets and its users' credentials, so
+	// neither is ever sent to the new destination.
+	user, _ := e.db.CreateUser(ctx, "conn@example.com", "")
+	if err := e.db.SaveConnection(ctx, store.Connection{UserID: user.ID, Server: "wiki", Kind: store.ConnectionHeaders, Secret: []byte("sealed")}); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.do(s, "PUT", "/api/admin/servers/wiki", map[string]any{"url": "https://elsewhere.test/mcp"}, nil); code != http.StatusOK {
+		t.Fatalf("move: %d", code)
+	}
+	e.do(s, "GET", "/api/admin/servers", nil, &list)
+	raw, _ = json.Marshal(list)
+	if strings.Contains(string(raw), "Authorization") {
+		t.Errorf("secret kept after the URL changed: %s", raw)
+	}
+	if _, err := e.db.Connection(ctx, user.ID, "wiki"); err == nil {
+		t.Error("user credential kept after the URL changed")
+	}
+
+	// Secrets are updated per kind: a new client secret keeps the secret headers.
+	oauth := map[string]any{
+		"name": "ads", "url": "https://ads.test/mcp",
+		"auth":    map[string]any{"type": "oauth_client", "clientId": "cid", "authorizationServer": "https://as.test"},
+		"secrets": map[string]any{"headers": map[string]string{"X-Extra": "dummy-h"}, "clientSecret": "dummy-1"},
+	}
+	if code := e.do(s, "POST", "/api/admin/servers", oauth, nil); code != http.StatusOK {
+		t.Fatalf("register oauth_client: %d", code)
+	}
+	oauth["secrets"] = map[string]any{"clientSecret": "dummy-2"}
+	if code := e.do(s, "PUT", "/api/admin/servers/ads", oauth, nil); code != http.StatusOK {
+		t.Fatalf("rotate client secret: %d", code)
+	}
+	e.do(s, "GET", "/api/admin/servers", nil, &list)
+	raw, _ = json.Marshal(list)
+	if !strings.Contains(string(raw), `"secretHeaderKeys":["X-Extra"]`) || !strings.Contains(string(raw), `"hasClientSecret":true`) {
+		t.Errorf("partial secret update lost a secret: %s", raw)
 	}
 	if code := e.do(s, "DELETE", "/api/admin/servers/wiki", nil, nil); code != http.StatusNoContent {
 		t.Errorf("delete: %d", code)

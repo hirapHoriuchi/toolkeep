@@ -38,6 +38,20 @@ type Secrets struct {
 	ClientSecret string            `json:"clientSecret,omitempty"`
 }
 
+// SecretsUpdate changes stored secrets per kind: a nil field keeps what is stored.
+type SecretsUpdate struct {
+	Headers      *map[string]string `json:"headers"`
+	ClientSecret *string            `json:"clientSecret"`
+}
+
+// trustChanged reports whether an edit changes where credentials go or whom they are
+// for. Stored secrets and users' credentials then must not carry over: they would be sent
+// to the new destination.
+func trustChanged(old, next upstream.ServerConfig) bool {
+	return old.URL != next.URL || old.Auth.Type != next.Auth.Type ||
+		old.Auth.AuthorizationServer != next.Auth.AuthorizationServer || old.Auth.ClientID != next.Auth.ClientID
+}
+
 // Applier receives the full server list after every change (an *upstream.Pool).
 type Applier interface {
 	SetServers([]upstream.ServerConfig)
@@ -51,6 +65,9 @@ type Registry struct {
 	apply  Applier
 	logger *slog.Logger
 
+	// reload serializes Reload from the version check to applying the list, so an older
+	// list can never be applied after a newer one.
+	reload  sync.Mutex
 	mu      sync.Mutex
 	version int64
 	current []upstream.ServerConfig
@@ -65,6 +82,8 @@ func additional(name string) []byte { return []byte("server:" + name) }
 
 // Reload reads registered servers if they changed and applies the merged list.
 func (r *Registry) Reload(ctx context.Context) error {
+	r.reload.Lock()
+	defer r.reload.Unlock()
 	v, err := r.store.ServersVersion(ctx)
 	if err != nil {
 		return err
@@ -198,21 +217,40 @@ func (r *Registry) isFile(name string) bool {
 	return false
 }
 
-// Save registers or updates a server. secrets nil keeps the stored secrets.
-func (r *Registry) Save(ctx context.Context, cfg upstream.ServerConfig, secrets *Secrets, enabled bool) error {
+// Save registers or updates a server. Secrets the update leaves out are kept, unless the
+// edit changes where credentials go (trustChanged): then stored secrets are dropped and
+// must be entered again, and users' credentials for the server are removed.
+func (r *Registry) Save(ctx context.Context, cfg upstream.ServerConfig, update SecretsUpdate, enabled bool) error {
 	if r.isFile(cfg.Name) {
 		return ErrReadOnly
 	}
 	// Environment-based secrets are for the configuration file only.
 	cfg.SecretHeaders, cfg.Auth.ClientSecretEnv = nil, ""
-	check := cfg
-	if secrets != nil {
-		check.SecretValues, check.Auth.ClientSecretValue = secrets.Headers, secrets.ClientSecret
-	} else if rec, err := r.store.Server(ctx, cfg.Name); err == nil {
-		if old, err := r.decode(rec); err == nil {
-			check.SecretValues, check.Auth.ClientSecretValue = old.SecretValues, old.Auth.ClientSecretValue
+	var secrets Secrets
+	purge := false
+	rec, err := r.store.Server(ctx, cfg.Name)
+	switch {
+	case err == nil:
+		old, err := r.decode(rec)
+		if err != nil {
+			return err
 		}
+		if trustChanged(old, cfg) {
+			purge = true
+		} else {
+			secrets = Secrets{Headers: old.SecretValues, ClientSecret: old.Auth.ClientSecretValue}
+		}
+	case !errors.Is(err, store.ErrNotFound):
+		return err
 	}
+	if update.Headers != nil {
+		secrets.Headers = *update.Headers
+	}
+	if update.ClientSecret != nil {
+		secrets.ClientSecret = *update.ClientSecret
+	}
+	check := cfg
+	check.SecretValues, check.Auth.ClientSecretValue = secrets.Headers, secrets.ClientSecret
 	if err := upstream.Validate([]upstream.ServerConfig{check}); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
@@ -220,13 +258,16 @@ func (r *Registry) Save(ctx context.Context, cfg upstream.ServerConfig, secrets 
 	if err != nil {
 		return err
 	}
-	rec := store.ServerRecord{Name: cfg.Name, Definition: def, Enabled: enabled}
-	if secrets != nil && (len(secrets.Headers) > 0 || secrets.ClientSecret != "") {
+	next := store.ServerRecord{Name: cfg.Name, Definition: def, Enabled: enabled}
+	if len(secrets.Headers) > 0 || secrets.ClientSecret != "" {
 		data, _ := json.Marshal(secrets)
-		rec.Secrets = r.box.Seal(data, additional(cfg.Name))
+		next.Secrets = r.box.Seal(data, additional(cfg.Name))
 	}
-	if err := r.store.SaveServer(ctx, rec, secrets == nil); err != nil {
+	if err := r.store.SaveServer(ctx, next, purge); err != nil {
 		return err
+	}
+	if purge {
+		r.logger.Info("server destination changed; stored secrets and users' connections removed", "server", cfg.Name)
 	}
 	return r.Reload(ctx)
 }

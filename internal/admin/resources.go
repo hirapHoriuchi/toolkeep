@@ -41,8 +41,8 @@ func (a *API) listServers(w http.ResponseWriter, r *http.Request, _ caller) {
 type serverInput struct {
 	upstream.ServerConfig
 	Enabled *bool `json:"enabled"`
-	// Secrets replaces the stored secrets when set; omit it to keep them.
-	Secrets *servers.Secrets `json:"secrets"`
+	// Secrets replaces stored secrets per kind; omitted kinds are kept.
+	Secrets servers.SecretsUpdate `json:"secrets"`
 }
 
 func (a *API) saveServer(w http.ResponseWriter, r *http.Request, _ caller) {
