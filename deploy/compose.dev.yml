@@ -1,8 +1,8 @@
-# Development overrides: build from source and run tests in containers.
-#   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env up --build
-#   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm test
-#   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm e2e
-#   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm load
+# Development overrides: build from source, add test-only servers, run tests in containers.
+#   docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env up -d --build --wait
+#   deploy/dev-seed.sh                                   # root, a test user and the fake identity provider
+#   docker compose ... run --rm test | e2e | load
+# Every credential here is a dummy, and the test servers connect to nothing.
 services:
   drawbridge:
     image: drawbridge:dev
@@ -18,15 +18,39 @@ services:
     depends_on:
       fakeupstream:
         condition: service_healthy
+      fakeoidc:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
 
-  # Test-only MCP server; connects to nothing.
   fakeupstream:
     image: drawbridge-fakeupstream:dev
     build:
       context: ..
-      dockerfile: test/fakeupstream/Dockerfile
+      dockerfile: test/Dockerfile
+      args:
+        TOOL: fakeupstream
     environment:
       FAKE_UPSTREAM_TOKEN: ${FAKE_UPSTREAM_TOKEN}
+
+  # Trusts any e-mail typed into its sign-in form. Test use only.
+  fakeoidc:
+    image: drawbridge-fakeoidc:dev
+    build:
+      context: ..
+      dockerfile: test/Dockerfile
+      args:
+        TOOL: fakeoidc
+    environment:
+      FAKE_OIDC_ISSUER: http://fakeoidc:9100
+      FAKE_OIDC_CLIENT_ID: ${FAKE_OIDC_CLIENT_ID}
+      FAKE_OIDC_CLIENT_SECRET: ${FAKE_OIDC_CLIENT_SECRET}
+
+  # Catches outgoing mail; nothing is delivered. Web UI on http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:v1.29
+    ports:
+      - "127.0.0.1:8025:8025"
 
   test:
     image: golang:1.27
@@ -47,14 +71,16 @@ services:
       valkey:
         condition: service_healthy
 
-  # End-to-end tests against the running gateway.
+  # End-to-end tests. They share the gateway's network namespace so the gateway is
+  # http://localhost:8080, matching DRAWBRIDGE_PUBLIC_URL (the OAuth issuer).
   e2e:
     image: golang:1.27
     working_dir: /src
     profiles: ["e2e"]
+    network_mode: "service:drawbridge"
     volumes: *gosrc
     environment:
-      DRAWBRIDGE_E2E_URL: http://drawbridge:8080/mcp
+      DRAWBRIDGE_E2E_URL: http://localhost:8080/mcp
     command: ["go", "test", "-count=1", "-v", "./test/e2e/"]
     depends_on:
       drawbridge:
@@ -65,6 +91,7 @@ services:
     image: golang:1.27
     working_dir: /src
     profiles: ["load"]
+    network_mode: "service:drawbridge"
     volumes: *gosrc
     environment:
       FAKE_UPSTREAM_AUTH: Bearer ${FAKE_UPSTREAM_TOKEN}
@@ -72,7 +99,7 @@ services:
       - go
       - run
       - ./test/load
-      - -gateway=http://drawbridge:8080/mcp
+      - -gateway=http://localhost:8080/mcp
       - -direct=http://fakeupstream:9000/mcp
       - -sessions=${LOAD_SESSIONS:-1000}
       - -calls=${LOAD_CALLS:-20}

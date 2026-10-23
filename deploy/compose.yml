@@ -16,6 +16,14 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
       DRAWBRIDGE_CACHE_URL: redis://valkey:6379/0
       DRAWBRIDGE_LOG_LEVEL: ${DRAWBRIDGE_LOG_LEVEL:-info}
+      DRAWBRIDGE_PUBLIC_URL: ${DRAWBRIDGE_PUBLIC_URL:?set DRAWBRIDGE_PUBLIC_URL in deploy/.env}
+      DRAWBRIDGE_ENCRYPTION_KEY: ${DRAWBRIDGE_ENCRYPTION_KEY:?set DRAWBRIDGE_ENCRYPTION_KEY in deploy/.env}
+      DRAWBRIDGE_SMTP_URL: ${DRAWBRIDGE_SMTP_URL:-}
+      DRAWBRIDGE_SMTP_FROM: ${DRAWBRIDGE_SMTP_FROM:-}
+      DRAWBRIDGE_UPSTREAMS_FILE: ${DRAWBRIDGE_UPSTREAMS_FILE:-}
+      # Outbound proxy for identity providers, client metadata and upstream MCP servers.
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
     depends_on:
       postgres:
         condition: service_healthy
