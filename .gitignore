@@ -5,3 +5,8 @@ deploy/.env
 /drawbridge
 /bin/
 /dist/
+
+# Front-end dependencies and build output (built in the container image)
+/web/node_modules/
+/internal/adminui/dist/*
+!/internal/adminui/dist/.gitkeep
