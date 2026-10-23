@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"image/png"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/pquerna/otp/hotp"
 	"github.com/pquerna/otp/totp"
 
+	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
 )
@@ -28,15 +31,22 @@ const (
 	maxLabel   = 64
 )
 
+// WebAuthn ceremony purposes.
+const (
+	purposeRegister = "webauthn_register"
+	purposeLogin    = "webauthn_login"
+)
+
 type factorView struct {
 	ID, Label, LastUsed string
 }
 
 func (s *Service) accountPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.RequireUser(w, r)
+	cur, ok := s.signedIn(w, r)
 	if !ok {
 		return
 	}
+	u := cur.User
 	data := map[string]any{"Email": u.Email, "Root": u.IsRoot, "KeysAvailable": s.webauthn != nil}
 	if u.IsRoot {
 		factors, err := s.opts.Store.Factors(r.Context(), u.ID)
@@ -60,22 +70,60 @@ func (s *Service) accountPage(w http.ResponseWriter, r *http.Request) {
 	s.opts.UI.Render(w, r, http.StatusOK, "account", ui.Page{Title: "acct.title", Data: data})
 }
 
-// requireRoot returns the signed-in root user for factor management pages.
-func (s *Service) requireRoot(w http.ResponseWriter, r *http.Request) (store.User, bool) {
-	u, ok := s.RequireUser(w, r)
-	if ok && !u.IsRoot {
-		s.opts.UI.Error(w, r, http.StatusForbidden, "err.notfound")
-		return store.User{}, false
+// factorSession returns root's session if it may change second factors now. An
+// enrollment session may add the first factor. An authenticated session must have passed
+// a second factor within reauthWindow; otherwise it is sent to re-confirm, so a stolen
+// session cannot quietly replace root's factors.
+func (s *Service) factorSession(w http.ResponseWriter, r *http.Request) (Signed, bool) {
+	cur, ok := s.signedIn(w, r)
+	if !ok {
+		return Signed{}, false
 	}
-	return u, ok
+	if !cur.User.IsRoot {
+		s.opts.UI.Error(w, r, http.StatusForbidden, "err.notfound")
+		return Signed{}, false
+	}
+	if cur.Session.State == store.SessionEnrollment || cur.recentlyVerified() {
+		return cur, true
+	}
+	if wantsJSON(r) {
+		http.Error(w, "re-confirm your second factor first", http.StatusForbidden)
+		return Signed{}, false
+	}
+	next := "/account"
+	if r.Method == http.MethodGet {
+		next = r.URL.Path
+	}
+	http.Redirect(w, r, reauthMode.base+"?next="+url.QueryEscape(next), http.StatusSeeOther)
+	return Signed{}, false
+}
+
+// factorAdded finishes adding a factor. The first factor upgrades an enrollment session
+// to an authenticated one under a new token and ends every other enrollment session.
+func (s *Service) factorAdded(w http.ResponseWriter, r *http.Request, cur Signed, kind string) bool {
+	s.opts.Logger.Warn("root added a second factor", "kind", kind)
+	if cur.Session.State != store.SessionEnrollment {
+		return true
+	}
+	token := secret.NewToken()
+	if err := s.opts.Store.CompleteEnrollment(r.Context(), secret.Hash(cur.Token), secret.Hash(token), sessionTTL); err != nil {
+		s.fail(w, r, err)
+		return false
+	}
+	s.setCookie(w, sessionCookie, token, sessionTTL)
+	if err := s.opts.Store.ResetAllFailures(r.Context(), cur.User.ID); err != nil {
+		s.fail(w, r, err)
+		return false
+	}
+	return true
 }
 
 func (s *Service) deleteFactor(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireRoot(w, r)
+	cur, ok := s.factorSession(w, r)
 	if !ok {
 		return
 	}
-	switch err := s.opts.Store.DeleteFactor(r.Context(), u.ID, r.PathValue("id")); {
+	switch err := s.opts.Store.DeleteFactor(r.Context(), cur.User.ID, r.PathValue("id")); {
 	case errors.Is(err, store.ErrLastFactor):
 		s.opts.UI.Error(w, r, http.StatusConflict, "err.last")
 	case errors.Is(err, store.ErrNotFound):
@@ -84,6 +132,8 @@ func (s *Service) deleteFactor(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 	default:
 		s.opts.Logger.Warn("root removed a second factor", "factor", r.PathValue("id"))
+		s.notifyRoot(cur.User.Email, "Drawbridge: a root second factor was removed",
+			"A second factor was removed from the root account. If this was not you, reset root from the server shell.\n")
 		http.Redirect(w, r, "/account", http.StatusSeeOther)
 	}
 }
@@ -92,23 +142,24 @@ func (s *Service) deleteFactor(w http.ResponseWriter, r *http.Request) {
 
 // enrollEmailStart proves the mailbox works before relying on it for sign-in.
 func (s *Service) enrollEmailStart(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireRoot(w, r)
+	cur, ok := s.factorSession(w, r)
 	if !ok {
 		return
 	}
-	if err := s.sendCode(r, u); err != nil {
+	if err := s.sendCode(r, cur.User); err != nil {
 		s.opts.Logger.Error("sending e-mail code failed", "err", err)
 		s.opts.UI.Error(w, r, http.StatusBadGateway, "err.mail")
 		return
 	}
-	s.opts.UI.Render(w, r, http.StatusOK, "enroll_email", ui.Page{Title: "acct.add", Data: map[string]string{"Email": u.Email}})
+	s.opts.UI.Render(w, r, http.StatusOK, "enroll_email", ui.Page{Title: "acct.add", Data: map[string]string{"Email": cur.User.Email}})
 }
 
 func (s *Service) enrollEmailConfirm(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireRoot(w, r)
+	cur, ok := s.factorSession(w, r)
 	if !ok {
 		return
 	}
+	u := cur.User
 	code := strings.TrimSpace(r.PostFormValue("code"))
 	verified, err := s.opts.Store.CheckEmailOTP(r.Context(), u.ID, secretHash(u.ID, code), maxCodeAttempts)
 	if err != nil {
@@ -126,8 +177,9 @@ func (s *Service) enrollEmailConfirm(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.opts.Logger.Warn("root added a second factor", "kind", store.FactorEmailOTP)
-	http.Redirect(w, r, "/account", http.StatusSeeOther)
+	if s.factorAdded(w, r, cur, store.FactorEmailOTP) {
+		http.Redirect(w, r, "/account", http.StatusSeeOther)
+	}
 }
 
 // --- TOTP ---
@@ -144,20 +196,20 @@ type totpEnrollment struct {
 }
 
 func (s *Service) enrollTOTPPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireRoot(w, r)
+	cur, ok := s.factorSession(w, r)
 	if !ok {
 		return
 	}
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Drawbridge (" + s.opts.PublicURL.Host + ")", AccountName: u.Email})
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Drawbridge (" + s.opts.PublicURL.Host + ")", AccountName: cur.User.Email})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.renderTOTP(w, r, http.StatusOK, "", u, key.Secret(), "Authenticator app")
+	s.renderTOTP(w, r, http.StatusOK, "", cur.User, key.Secret(), "Authenticator app")
 }
 
 func (s *Service) renderTOTP(w http.ResponseWriter, r *http.Request, status int, errKey string, u store.User, secretB32, label string) {
-	key, err := otp.NewKeyFromURL("otpauth://totp/" + urlPathEscape("Drawbridge:"+u.Email) +
+	key, err := otp.NewKeyFromURL("otpauth://totp/" + url.PathEscape("Drawbridge:"+u.Email) +
 		"?secret=" + secretB32 + "&issuer=Drawbridge&period=30&digits=6&algorithm=SHA1")
 	if err != nil {
 		s.fail(w, r, err)
@@ -174,8 +226,10 @@ func (s *Service) renderTOTP(w http.ResponseWriter, r *http.Request, status int,
 		return
 	}
 	enrollment, _ := json.Marshal(totpEnrollment{UserID: u.ID, Secret: secretB32, Exp: time.Now().Add(flowCookieTTL).Unix()})
-	s.opts.UI.Render(w, r, status, "enroll_totp", ui.Page{Title: "totp.title", Error: errKey, Data: map[string]string{
-		"QR":         "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()),
+	s.opts.UI.Render(w, r, status, "enroll_totp", ui.Page{Title: "totp.title", Error: errKey, Data: map[string]any{
+		// The PNG is generated here, so it is safe to mark as a trusted URL; html/template
+		// would otherwise replace the data: URL with a placeholder.
+		"QR":         template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())),
 		"Secret":     secretB32,
 		"Label":      label,
 		"Enrollment": base64.RawURLEncoding.EncodeToString(s.opts.Box.Seal(enrollment, []byte("totp-enrollment"))),
@@ -183,10 +237,11 @@ func (s *Service) renderTOTP(w http.ResponseWriter, r *http.Request, status int,
 }
 
 func (s *Service) enrollTOTPSubmit(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireRoot(w, r)
+	cur, ok := s.factorSession(w, r)
 	if !ok {
 		return
 	}
+	u := cur.User
 	var e totpEnrollment
 	raw, err := base64.RawURLEncoding.DecodeString(r.PostFormValue("enrollment"))
 	if err == nil {
@@ -212,12 +267,13 @@ func (s *Service) enrollTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.opts.Logger.Warn("root added a second factor", "kind", store.FactorTOTP)
-	http.Redirect(w, r, "/account", http.StatusSeeOther)
+	if s.factorAdded(w, r, cur, store.FactorTOTP) {
+		http.Redirect(w, r, "/account", http.StatusSeeOther)
+	}
 }
 
-// checkTOTP verifies a code against a stored factor and rejects replays of a code that
-// was already accepted.
+// checkTOTP verifies a code against a stored factor. The step is recorded atomically, so
+// a code is accepted at most once even when submitted twice at the same moment.
 func (s *Service) checkTOTP(r *http.Request, f store.Factor, code string) (bool, error) {
 	seed, err := s.opts.Box.Open(f.Secret, []byte("factor:"+f.ID))
 	if err != nil {
@@ -232,7 +288,7 @@ func (s *Service) checkTOTP(r *http.Request, f store.Factor, code string) (bool,
 		return false, nil
 	}
 	state, _ := json.Marshal(totpState{LastCounter: counter})
-	return true, s.opts.Store.UpdateFactorCredential(r.Context(), f.ID, state)
+	return s.opts.Store.AdvanceTOTP(r.Context(), f.ID, counter, state)
 }
 
 // matchTOTP returns the time step a code belongs to, accepting only steps after notBefore.
@@ -279,39 +335,68 @@ func (w waUser) WebAuthnCredentials() []webauthn.Credential {
 }
 
 type keyCeremony struct {
-	UserID  string               `json:"user_id"`
 	Label   string               `json:"label,omitempty"`
 	Session webauthn.SessionData `json:"session"`
 }
 
-func (s *Service) enrollKeyPage(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireRoot(w, r); !ok {
-		return
+// startCeremony stores a one-time ceremony bound to the current browser session.
+func (s *Service) startCeremony(w http.ResponseWriter, r *http.Request, cur Signed, purpose string, c keyCeremony) error {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
 	}
+	id := secret.NewToken()
+	if err := s.opts.Store.SaveCeremony(r.Context(), secret.Hash(id), secret.Hash(cur.Token), purpose, data, flowCookieTTL); err != nil {
+		return err
+	}
+	s.setCookie(w, webauthnCookie, id, flowCookieTTL)
+	return nil
+}
+
+// takeCeremony consumes the ceremony the browser started; it works once, and only from
+// the session that started it.
+func (s *Service) takeCeremony(w http.ResponseWriter, r *http.Request, cur Signed, purpose string) (keyCeremony, error) {
+	var c keyCeremony
+	cookie, err := r.Cookie(webauthnCookie)
+	s.clearCookie(w, webauthnCookie)
+	if err != nil {
+		return c, errFlowExpired
+	}
+	data, err := s.opts.Store.ConsumeCeremony(r.Context(), secret.Hash(cookie.Value), secret.Hash(cur.Token), purpose)
+	if err != nil {
+		return c, errFlowExpired
+	}
+	return c, json.Unmarshal(data, &c)
+}
+
+func (s *Service) enrollKeyPage(w http.ResponseWriter, r *http.Request) {
 	if s.webauthn == nil {
 		s.opts.UI.Error(w, r, http.StatusNotFound, "err.nokeys")
+		return
+	}
+	if _, ok := s.factorSession(w, r); !ok {
 		return
 	}
 	s.opts.UI.Render(w, r, http.StatusOK, "enroll_key", ui.Page{Title: "key.title", Data: map[string]string{}})
 }
 
 func (s *Service) enrollKeyBegin(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireRoot(w, r)
-	if !ok {
+	if s.webauthn == nil {
+		http.Error(w, "security keys unavailable", http.StatusNotFound)
 		return
 	}
-	if s.webauthn == nil {
-		s.opts.UI.Error(w, r, http.StatusNotFound, "err.nokeys")
+	cur, ok := s.factorSession(w, r)
+	if !ok {
 		return
 	}
 	var body struct{ Label string }
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
-	factors, err := s.opts.Store.Factors(r.Context(), u.ID)
+	factors, err := s.opts.Store.Factors(r.Context(), cur.User.ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	user := waUser{u, factors}
+	user := waUser{cur.User, factors}
 	var exclude []protocol.CredentialDescriptor
 	for _, c := range user.WebAuthnCredentials() {
 		exclude = append(exclude, protocol.CredentialDescriptor{Type: protocol.PublicKeyCredentialType, CredentialID: c.ID})
@@ -321,7 +406,7 @@ func (s *Service) enrollKeyBegin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.setSealed(w, webauthnCookie, keyCeremony{UserID: u.ID, Label: clampLabel(body.Label, "Security key"), Session: *session}); err != nil {
+	if err := s.startCeremony(w, r, cur, purposeRegister, keyCeremony{Label: clampLabel(body.Label, "Security key"), Session: *session}); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -329,101 +414,117 @@ func (s *Service) enrollKeyBegin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) enrollKeyFinish(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireRoot(w, r)
+	if s.webauthn == nil {
+		http.Error(w, "security keys unavailable", http.StatusNotFound)
+		return
+	}
+	cur, ok := s.factorSession(w, r)
 	if !ok {
 		return
 	}
-	if s.webauthn == nil {
-		s.opts.UI.Error(w, r, http.StatusNotFound, "err.nokeys")
-		return
-	}
-	var c keyCeremony
-	if err := s.takeSealed(w, r, webauthnCookie, &c); err != nil || c.UserID != u.ID {
+	c, err := s.takeCeremony(w, r, cur, purposeRegister)
+	if err != nil {
 		http.Error(w, "ceremony expired", http.StatusBadRequest)
 		return
 	}
-	factors, err := s.opts.Store.Factors(r.Context(), u.ID)
+	factors, err := s.opts.Store.Factors(r.Context(), cur.User.ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	cred, err := s.webauthn.FinishRegistration(waUser{u, factors}, c.Session, r)
+	cred, err := s.webauthn.FinishRegistration(waUser{cur.User, factors}, c.Session, r)
 	if err != nil {
 		s.opts.Logger.Warn("security key registration failed", "err", err)
 		http.Error(w, "verification failed", http.StatusBadRequest)
 		return
 	}
 	data, _ := json.Marshal(cred)
-	if _, err := s.opts.Store.AddFactor(r.Context(), u.ID, store.FactorWebAuthn, c.Label, nil, data); err != nil {
+	if _, err := s.opts.Store.AddFactor(r.Context(), cur.User.ID, store.FactorWebAuthn, c.Label, nil, data); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.opts.Logger.Warn("root added a second factor", "kind", store.FactorWebAuthn)
-	writeJSON(w, map[string]string{"next": "/account"})
+	if s.factorAdded(w, r, cur, store.FactorWebAuthn) {
+		writeJSON(w, map[string]string{"next": "/account"})
+	}
 }
 
-func (s *Service) mfaWebAuthnBegin(w http.ResponseWriter, r *http.Request) {
-	cur, ok := s.pendingRoot(w, r)
-	if !ok {
-		return
-	}
-	if s.webauthn == nil {
-		s.opts.UI.Error(w, r, http.StatusNotFound, "err.nokeys")
-		return
-	}
-	factors, err := s.opts.Store.Factors(r.Context(), cur.User.ID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	options, session, err := s.webauthn.BeginLogin(waUser{cur.User, factors})
-	if err != nil {
-		http.Error(w, "no security key registered", http.StatusBadRequest)
-		return
-	}
-	if err := s.setSealed(w, webauthnCookie, keyCeremony{UserID: cur.User.ID, Session: *session}); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, options)
-}
-
-func (s *Service) mfaWebAuthnFinish(w http.ResponseWriter, r *http.Request) {
-	cur, ok := s.pendingRoot(w, r)
-	if !ok {
-		return
-	}
-	if s.webauthn == nil {
-		s.opts.UI.Error(w, r, http.StatusNotFound, "err.nokeys")
-		return
-	}
-	var c keyCeremony
-	if err := s.takeSealed(w, r, webauthnCookie, &c); err != nil || c.UserID != cur.User.ID {
-		http.Error(w, "ceremony expired", http.StatusBadRequest)
-		return
-	}
-	factors, err := s.opts.Store.Factors(r.Context(), cur.User.ID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	cred, err := s.webauthn.FinishLogin(waUser{cur.User, factors}, c.Session, r)
-	verified := err == nil
-	if rerr := s.opts.Store.RecordRootLogin(r.Context(), cur.User.ID, verified, rootMaxFailures, rootLockFor); rerr != nil {
-		s.fail(w, r, rerr)
-		return
-	}
-	if !verified {
-		s.opts.Logger.Warn("root sign-in failed: security key", "err", err)
-		http.Error(w, "verification failed", http.StatusUnauthorized)
-		return
-	}
-	for _, f := range factors {
-		var stored webauthn.Credential
-		if f.Kind == store.FactorWebAuthn && json.Unmarshal(f.Credential, &stored) == nil && bytes.Equal(stored.ID, cred.ID) {
-			data, _ := json.Marshal(cred)
-			_ = s.opts.Store.UpdateFactorCredential(r.Context(), f.ID, data)
+func (s *Service) mfaWebAuthnBegin(m mfaMode) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.webauthn == nil {
+			http.Error(w, "security keys unavailable", http.StatusNotFound)
+			return
 		}
+		cur, ok := s.mfaSession(w, r, m)
+		if !ok {
+			return
+		}
+		factors, err := s.opts.Store.Factors(r.Context(), cur.User.ID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		options, session, err := s.webauthn.BeginLogin(waUser{cur.User, factors})
+		if err != nil {
+			http.Error(w, "no security key registered", http.StatusBadRequest)
+			return
+		}
+		if err := s.startCeremony(w, r, cur, purposeLogin, keyCeremony{Session: *session}); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		writeJSON(w, options)
 	}
-	s.completeMFA(w, r, cur)
+}
+
+func (s *Service) mfaWebAuthnFinish(m mfaMode) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.webauthn == nil {
+			http.Error(w, "security keys unavailable", http.StatusNotFound)
+			return
+		}
+		cur, ok := s.mfaSession(w, r, m)
+		if !ok {
+			return
+		}
+		cred, err := s.opts.Store.RootCredential(r.Context(), cur.User.ID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if locked(cred.MFALockedUntil) {
+			http.Error(w, "locked; try again later", http.StatusTooManyRequests)
+			return
+		}
+		c, err := s.takeCeremony(w, r, cur, purposeLogin)
+		if err != nil {
+			http.Error(w, "ceremony expired", http.StatusBadRequest)
+			return
+		}
+		factors, err := s.opts.Store.Factors(r.Context(), cur.User.ID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		used, err := s.webauthn.FinishLogin(waUser{cur.User, factors}, c.Session, r)
+		if err == nil && used.Authenticator.CloneWarning {
+			err = errors.New("signature counter went backwards: the key may be cloned")
+		}
+		if err != nil {
+			if rerr := s.opts.Store.RecordMFAFailure(r.Context(), cur.User.ID, mfaLockout); rerr != nil {
+				s.fail(w, r, rerr)
+				return
+			}
+			s.opts.Logger.Warn("root second-factor check failed: security key", "err", err)
+			http.Error(w, "verification failed", http.StatusUnauthorized)
+			return
+		}
+		for _, f := range factors {
+			var stored webauthn.Credential
+			if f.Kind == store.FactorWebAuthn && json.Unmarshal(f.Credential, &stored) == nil && bytes.Equal(stored.ID, used.ID) {
+				data, _ := json.Marshal(used)
+				_ = s.opts.Store.UpdateFactorCredential(r.Context(), f.ID, data)
+			}
+		}
+		s.passMFA(w, r, m, cur, safeNext(r.URL.Query().Get("next")))
+	}
 }
