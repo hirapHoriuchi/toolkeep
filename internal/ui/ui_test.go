@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,21 @@ func TestLang(t *testing.T) {
 		req.Header.Set("Accept-Language", header)
 		if got := Lang(req); got != want {
 			t.Errorf("Lang(%q) = %q, want %q", header, got, want)
+		}
+	}
+}
+
+// TestTemplatesUseKnownKeys catches typos and keys that were never added: an unknown
+// key would be shown to users verbatim.
+func TestTemplatesUseKnownKeys(t *testing.T) {
+	key := regexp.MustCompile(`t (?:\.|\$\.)Lang "([a-z.]+)"`)
+	entries, _ := files.ReadDir("templates")
+	for _, e := range entries {
+		data, _ := files.ReadFile("templates/" + e.Name())
+		for _, m := range key.FindAllStringSubmatch(string(data), -1) {
+			if _, ok := messages["en"][m[1]]; !ok {
+				t.Errorf("%s uses unknown key %q", e.Name(), m[1])
+			}
 		}
 	}
 }
