@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type AuditEvent } from "../api";
 import { t } from "../i18n";
 import { ErrorText, Page } from "../ui";
@@ -14,23 +14,30 @@ export function Audit() {
   const [more, setMore] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  // generation advances with every filter change; answers to older requests are dropped,
+  // so a slow search can never overwrite or extend the results of a newer one.
+  const generation = useRef(0);
 
   async function load(before?: number) {
+    const mine = generation.current;
     setLoading(true);
     try {
       const page = await api.audit({ q, action, outcome, before });
+      if (mine !== generation.current) return;
       setEvents((prev) => (before ? [...prev, ...page.events] : page.events));
       setMore(page.more);
       setError("");
     } catch (e) {
-      setError((e as Error).message);
+      if (mine === generation.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (mine === generation.current) setLoading(false);
     }
   }
 
   // Reload from the newest event whenever a filter changes, after a short pause in typing.
   useEffect(() => {
+    generation.current++;
+    setMore(false);
     const timer = setTimeout(() => void load(), 250);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
