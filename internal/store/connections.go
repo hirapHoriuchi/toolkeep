@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,18 +20,19 @@ type Connection struct {
 	Server    string     `db:"server"`
 	Kind      string     `db:"kind"`
 	Secret    []byte     `db:"secret"`
+	Revision  int64      `db:"revision"`
 	ExpiresAt *time.Time `db:"expires_at"`
 	UpdatedAt time.Time  `db:"updated_at"`
 }
 
-const connectionColumns = `user_id, server, kind, secret, expires_at, updated_at`
+const connectionColumns = `user_id, server, kind, secret, revision, expires_at, updated_at`
 
 // SaveConnection stores or replaces a user's credential for a server.
 func (s *Store) SaveConnection(ctx context.Context, c Connection) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO upstream_connections (user_id, server, kind, secret, expires_at) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (user_id, server) DO UPDATE SET kind = EXCLUDED.kind, secret = EXCLUDED.secret,
-			expires_at = EXCLUDED.expires_at, updated_at = now()`,
+			expires_at = EXCLUDED.expires_at, revision = upstream_connections.revision + 1, updated_at = now()`,
 		c.UserID, c.Server, c.Kind, c.Secret, c.ExpiresAt)
 	return err
 }
@@ -50,29 +52,29 @@ func (s *Store) Connections(ctx context.Context, userID string) ([]Connection, e
 	return pgx.CollectRows(rows, pgx.RowToStructByName[Connection])
 }
 
-// RecentConnectionUsers returns active users with a credential for server, most
-// recently updated first; the gateway lists the server's tools on their behalf.
-func (s *Store) RecentConnectionUsers(ctx context.Context, server string, limit int) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT c.user_id FROM upstream_connections c JOIN users u ON u.id = c.user_id
-		WHERE c.server = $1 AND u.disabled_at IS NULL ORDER BY c.updated_at DESC LIMIT $2`, server, limit)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
 // DeleteConnection forgets a user's credential for a server.
 func (s *Store) DeleteConnection(ctx context.Context, userID, server string) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM upstream_connections WHERE user_id = $1 AND server = $2`, userID, server)
 	return err
 }
 
+// DeleteConnectionRevision forgets a credential only if it is still at revision, so a
+// late failure of an old credential cannot remove one saved since.
+func (s *Store) DeleteConnectionRevision(ctx context.Context, userID, server string, revision int64) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM upstream_connections WHERE user_id = $1 AND server = $2 AND revision = $3`, userID, server, revision)
+	return err
+}
+
+// ErrDeleteConnection, returned by an UpdateConnection callback, removes the credential
+// inside the same locked transaction.
+var ErrDeleteConnection = errors.New("delete the connection")
+
 // UpdateConnection replaces a credential under a row lock: update receives the current
-// value and returns the new one, or nil to keep it. It lets one replica refresh a token
-// while concurrent callers wait and then use the refreshed token.
+// value and returns the new one, nil to keep it, or ErrDeleteConnection to remove it. It
+// lets one replica refresh a token while concurrent callers wait and then reuse it.
 func (s *Store) UpdateConnection(ctx context.Context, userID, server string, update func(Connection) (*Connection, error)) (Connection, error) {
 	var out Connection
+	deleted := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+connectionColumns+` FROM upstream_connections WHERE user_id = $1 AND server = $2 FOR UPDATE`, userID, server)
 		cur, err := one[Connection](rows, err)
@@ -80,6 +82,11 @@ func (s *Store) UpdateConnection(ctx context.Context, userID, server string, upd
 			return err
 		}
 		next, err := update(cur)
+		if errors.Is(err, ErrDeleteConnection) {
+			deleted = true
+			_, err = tx.Exec(ctx, `DELETE FROM upstream_connections WHERE user_id = $1 AND server = $2`, userID, server)
+			return err
+		}
 		if err != nil {
 			return err
 		}
@@ -87,11 +94,14 @@ func (s *Store) UpdateConnection(ctx context.Context, userID, server string, upd
 			out = cur
 			return nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE upstream_connections SET secret = $3, expires_at = $4, updated_at = now() WHERE user_id = $1 AND server = $2`,
-			userID, server, next.Secret, next.ExpiresAt)
-		out = *next
-		return err
+		return tx.QueryRow(ctx, `
+			UPDATE upstream_connections SET secret = $3, expires_at = $4, revision = revision + 1, updated_at = now()
+			WHERE user_id = $1 AND server = $2 RETURNING `+connectionColumns, userID, server, next.Secret, next.ExpiresAt).
+			Scan(&out.UserID, &out.Server, &out.Kind, &out.Secret, &out.Revision, &out.ExpiresAt, &out.UpdatedAt)
 	})
+	if err == nil && deleted {
+		return Connection{}, ErrNotFound
+	}
 	return out, err
 }
 
@@ -103,25 +113,19 @@ type UpstreamClient struct {
 	ClientSecret []byte `db:"client_secret"`
 }
 
-// UpstreamClient returns the stored registration for a server.
-func (s *Store) UpstreamClient(ctx context.Context, server string) (UpstreamClient, error) {
-	rows, err := s.pool.Query(ctx, `SELECT server, issuer, client_id, client_secret FROM upstream_oauth_clients WHERE server = $1`, server)
+// UpstreamClient returns the registration for a server at an issuer.
+func (s *Store) UpstreamClient(ctx context.Context, server, issuer string) (UpstreamClient, error) {
+	rows, err := s.pool.Query(ctx, `SELECT server, issuer, client_id, client_secret FROM upstream_oauth_clients WHERE server = $1 AND issuer = $2`, server, issuer)
 	return one[UpstreamClient](rows, err)
 }
 
 // SaveUpstreamClient stores a registration, keeping an existing one if two replicas
-// register at the same time. It returns the registration in effect.
+// registered at the same time. It returns the registration in effect.
 func (s *Store) SaveUpstreamClient(ctx context.Context, c UpstreamClient) (UpstreamClient, error) {
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO upstream_oauth_clients (server, issuer, client_id, client_secret) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (server) DO NOTHING`, c.Server, c.Issuer, c.ClientID, c.ClientSecret); err != nil {
+		ON CONFLICT (server, issuer) DO NOTHING`, c.Server, c.Issuer, c.ClientID, c.ClientSecret); err != nil {
 		return UpstreamClient{}, err
 	}
-	return s.UpstreamClient(ctx, c.Server)
-}
-
-// DeleteUpstreamClient forgets a registration, e.g. when the upstream no longer knows it.
-func (s *Store) DeleteUpstreamClient(ctx context.Context, server string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM upstream_oauth_clients WHERE server = $1`, server)
-	return err
+	return s.UpstreamClient(ctx, c.Server, c.Issuer)
 }
