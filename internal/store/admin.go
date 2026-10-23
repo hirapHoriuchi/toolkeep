@@ -10,12 +10,28 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Querier reads within a transaction or from the pool.
+type Querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// Check vets an access change inside its transaction, after the lock that serializes
+// access changes is held, so what it reads cannot change before the write. A non-nil
+// error aborts the change.
+type Check func(ctx context.Context, q Querier) error
+
 // accessTx runs f in a transaction that serializes with other access changes and bumps
-// the access version, so every replica reloads.
-func (s *Store) accessTx(ctx context.Context, f func(pgx.Tx) error) error {
+// the access version, so every replica reloads. checks run first, under the lock.
+func (s *Store) accessTx(ctx context.Context, checks []Check, f func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT access_version FROM instance FOR UPDATE`); err != nil {
 			return err
+		}
+		for _, c := range checks {
+			if err := c(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if err := f(tx); err != nil {
 			return err
@@ -34,8 +50,8 @@ func notFoundIfNone(tagRows int64, err error) error {
 
 // SaveGroup creates or updates a group (matched by id, or by name when id is empty) and
 // replaces its members (user IDs). It returns the group ID.
-func (s *Store) SaveGroup(ctx context.Context, id, name, description string, members []string) (string, error) {
-	err := s.accessTx(ctx, func(tx pgx.Tx) error {
+func (s *Store) SaveGroup(ctx context.Context, id, name, description string, members []string, checks ...Check) (string, error) {
+	err := s.accessTx(ctx, checks, func(tx pgx.Tx) error {
 		var err error
 		if id == "" {
 			err = tx.QueryRow(ctx, `INSERT INTO groups (name, description) VALUES ($1, $2) RETURNING id`, name, description).Scan(&id)
@@ -61,8 +77,8 @@ func (s *Store) SaveGroup(ctx context.Context, id, name, description string, mem
 }
 
 // DeleteGroup removes a group and its attachments.
-func (s *Store) DeleteGroup(ctx context.Context, id string) error {
-	return s.accessTx(ctx, func(tx pgx.Tx) error {
+func (s *Store) DeleteGroup(ctx context.Context, id string, checks ...Check) error {
+	return s.accessTx(ctx, checks, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM policy_attachments WHERE principal_type = 'group' AND principal_id = $1`, id); err != nil {
 			return err
 		}
@@ -93,7 +109,7 @@ func toolsetPolicyDoc(toolset string) json.RawMessage {
 
 // SaveToolset creates or updates a tool set and its items, and keeps its managed policy.
 func (s *Store) SaveToolset(ctx context.Context, id, name, description string, items []string) (string, error) {
-	err := s.accessTx(ctx, func(tx pgx.Tx) error {
+	err := s.accessTx(ctx, nil, func(tx pgx.Tx) error {
 		var err error
 		var oldName string
 		if id == "" {
@@ -141,7 +157,7 @@ func (s *Store) SaveToolset(ctx context.Context, id, name, description string, i
 
 // DeleteToolset removes a tool set and its managed policy.
 func (s *Store) DeleteToolset(ctx context.Context, id string) error {
-	return s.accessTx(ctx, func(tx pgx.Tx) error {
+	return s.accessTx(ctx, nil, func(tx pgx.Tx) error {
 		var name string
 		if err := tx.QueryRow(ctx, `DELETE FROM toolsets WHERE id = $1 RETURNING name`, id).Scan(&name); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -154,11 +170,11 @@ func (s *Store) DeleteToolset(ctx context.Context, id string) error {
 }
 
 // SavePolicy creates or updates a custom policy. The document must be validated by the caller.
-func (s *Store) SavePolicy(ctx context.Context, id, name, description string, doc json.RawMessage) (string, error) {
+func (s *Store) SavePolicy(ctx context.Context, id, name, description string, doc json.RawMessage, checks ...Check) (string, error) {
 	if ReservedPolicyName(name) {
 		return "", ErrReservedName
 	}
-	err := s.accessTx(ctx, func(tx pgx.Tx) error {
+	err := s.accessTx(ctx, checks, func(tx pgx.Tx) error {
 		var err error
 		if id == "" {
 			err = tx.QueryRow(ctx, `INSERT INTO policies (name, description, document) VALUES ($1, $2, $3) RETURNING id`, name, description, doc).Scan(&id)
@@ -183,8 +199,8 @@ func (s *Store) SavePolicy(ctx context.Context, id, name, description string, do
 }
 
 // DeletePolicy removes a custom policy and its attachments.
-func (s *Store) DeletePolicy(ctx context.Context, id string) error {
-	return s.accessTx(ctx, func(tx pgx.Tx) error {
+func (s *Store) DeletePolicy(ctx context.Context, id string, checks ...Check) error {
+	return s.accessTx(ctx, checks, func(tx pgx.Tx) error {
 		var builtin bool
 		if err := tx.QueryRow(ctx, `SELECT builtin FROM policies WHERE id = $1`, id).Scan(&builtin); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -200,11 +216,11 @@ func (s *Store) DeletePolicy(ctx context.Context, id string) error {
 }
 
 // SetAttachment attaches or detaches a policy for a user or group.
-func (s *Store) SetAttachment(ctx context.Context, a Attachment, attached bool) error {
+func (s *Store) SetAttachment(ctx context.Context, a Attachment, attached bool, checks ...Check) error {
 	if a.PrincipalType != PrincipalUser && a.PrincipalType != PrincipalGroup {
 		return fmt.Errorf("unknown principal type %q", a.PrincipalType)
 	}
-	return s.accessTx(ctx, func(tx pgx.Tx) error {
+	return s.accessTx(ctx, checks, func(tx pgx.Tx) error {
 		var exists bool
 		table := "groups"
 		if a.PrincipalType == PrincipalUser {
@@ -237,8 +253,8 @@ func isForeignKeyViolation(err error) bool {
 }
 
 // GroupPolicies returns the documents of every policy attached to a group.
-func (s *Store) GroupPolicies(ctx context.Context, groupID string) ([]json.RawMessage, error) {
-	rows, err := s.pool.Query(ctx, `
+func GroupPolicies(ctx context.Context, q Querier, groupID string) ([]json.RawMessage, error) {
+	rows, err := q.Query(ctx, `
 		SELECT p.document FROM policy_attachments a JOIN policies p ON p.id = a.policy_id
 		WHERE a.principal_type = 'group' AND a.principal_id = $1`, groupID)
 	if err != nil {
@@ -248,9 +264,9 @@ func (s *Store) GroupPolicies(ctx context.Context, groupID string) ([]json.RawMe
 }
 
 // PolicyDocument returns one policy's document.
-func (s *Store) PolicyDocument(ctx context.Context, id string) (json.RawMessage, error) {
+func PolicyDocument(ctx context.Context, q Querier, id string) (json.RawMessage, error) {
 	var doc json.RawMessage
-	err := s.pool.QueryRow(ctx, `SELECT document FROM policies WHERE id = $1`, id).Scan(&doc)
+	err := q.QueryRow(ctx, `SELECT document FROM policies WHERE id = $1`, id).Scan(&doc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

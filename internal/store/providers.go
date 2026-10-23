@@ -53,19 +53,29 @@ func (s *Store) CreateProvider(ctx context.Context, in ProviderInput) (Provider,
 }
 
 // UpdateProvider changes a provider; the secret is replaced only if SealSecret is set.
-func (s *Store) UpdateProvider(ctx context.Context, id string, in ProviderInput) error {
+// check, if given, vets the change against the provider as stored, under a row lock.
+func (s *Store) UpdateProvider(ctx context.Context, id string, in ProviderInput, check ...func(old Provider) error) error {
 	var secret []byte
 	if in.SealSecret != nil {
 		secret = in.SealSecret(id)
 	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE identity_providers SET kind = $2, name = $3, issuer = $4, client_id = $5, enabled = $6,
-			client_secret = COALESCE($7, client_secret), updated_at = now()
-		WHERE id = $1`, id, in.Kind, in.Name, in.Issuer, in.ClientID, in.Enabled, secret)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+providerColumns+` FROM identity_providers WHERE id = $1 FOR UPDATE`, id)
+		old, err := one[Provider](rows, err)
+		if err != nil {
+			return err
+		}
+		for _, c := range check {
+			if err := c(old); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE identity_providers SET kind = $2, name = $3, issuer = $4, client_id = $5, enabled = $6,
+				client_secret = COALESCE($7, client_secret), updated_at = now()
+			WHERE id = $1`, id, in.Kind, in.Name, in.Issuer, in.ClientID, in.Enabled, secret)
+		return err
+	})
 }
 
 // DeleteProvider removes a provider.
