@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"drawbridge/internal/testutil/oauthflow"
 )
 
 type authTransport struct {
@@ -37,6 +39,7 @@ func main() {
 	tool := flag.String("tool", "echo", "upstream tool name; the gateway name is fake__<tool>")
 	sessions := flag.Int("sessions", 1000, "concurrent sessions")
 	calls := flag.Int("calls", 20, "tool calls per session")
+	email := flag.String("email", "user@example.com", "user to sign in as through the fake identity provider")
 	flag.DurationVar(&interval, "interval", 0, "pause between a session's calls (0 = call back-to-back to find peak throughput)")
 	flag.Parse()
 	if *gateway == "" {
@@ -50,7 +53,11 @@ func main() {
 		client := &http.Client{Transport: authTransport{base, os.Getenv("FAKE_UPSTREAM_AUTH")}}
 		directRes = run("direct", *direct, *tool, client, *sessions, *calls)
 	}
-	gwRes := run("gateway", *gateway, "fake__"+*tool, &http.Client{Transport: base}, *sessions, *calls)
+	token, err := signIn(*gateway, *email)
+	if err != nil {
+		log.Fatalf("signing in: %v", err)
+	}
+	gwRes := run("gateway", *gateway, "fake__"+*tool, &http.Client{Transport: authTransport{base, "Bearer " + token}}, *sessions, *calls)
 
 	if *direct != "" {
 		fmt.Printf("\ngateway overhead: p50 %v  p95 %v  p99 %v\n",
@@ -64,6 +71,31 @@ func main() {
 // interval paces each session; sessions start at random offsets within it so the
 // aggregate load is steady rather than bursty.
 var interval time.Duration
+
+// signIn completes the OAuth flow once; every load session then shares the token.
+func signIn(endpoint, email string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	h, err := oauthflow.Handler(email)
+	if err != nil {
+		return "", err
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "drawbridge-load", Version: "test"}, nil)
+	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint, OAuthHandler: h}, nil)
+	if err != nil {
+		return "", err
+	}
+	cs.Close()
+	ts, err := h.TokenSource(ctx)
+	if err != nil {
+		return "", err
+	}
+	tok, err := ts.Token()
+	if err != nil {
+		return "", err
+	}
+	return tok.AccessToken, nil
+}
 
 type result struct {
 	latencies []time.Duration
