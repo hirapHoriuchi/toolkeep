@@ -11,6 +11,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 )
@@ -179,6 +180,7 @@ func (s *Service) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	u, err := s.resolveUser(r, p, idToken.Subject, claims)
 	if err != nil {
 		s.opts.Logger.Info("single sign-on refused", "provider", p.Name, "reason", err)
+		s.record(r, store.User{}, claims.Email, "auth.signin", p.Name, audit.Denied, false)
 		s.opts.UI.Error(w, r, http.StatusForbidden, ssoErrorKey(err))
 		return
 	}
@@ -187,6 +189,7 @@ func (s *Service) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("user signed in", "user", u.ID, "provider", p.Name)
+	s.record(r, u, "", "auth.signin", p.Name, audit.OK, false)
 	http.Redirect(w, r, safeNext(st.Next), http.StatusSeeOther)
 }
 

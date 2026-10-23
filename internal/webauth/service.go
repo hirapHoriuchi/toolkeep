@@ -18,6 +18,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/notify"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
@@ -61,6 +62,8 @@ type Options struct {
 	Logger    *slog.Logger
 	// HTTPClient reaches identity providers; it should honour the outbound proxy.
 	HTTPClient *http.Client
+	// Audit records sign-ins and changes to root's second factors; nil records nothing.
+	Audit *audit.Recorder
 }
 
 // Service serves the sign-in and account pages.
@@ -323,4 +326,15 @@ func (s *Service) notifyRoot(to, subject, body string) {
 			s.opts.Logger.Warn("could not send security notice", "err", err)
 		}
 	}()
+}
+
+// record adds a sign-in or account event to the audit log.
+func (s *Service) record(r *http.Request, u store.User, email, action, target, outcome string, notify bool) {
+	if email == "" {
+		email = u.Email
+	}
+	s.opts.Audit.Record(audit.Event{
+		ActorID: u.ID, ActorEmail: email, Action: action, Target: target, Outcome: outcome,
+		Remote: audit.RemoteAddr(r), Notify: notify,
+	})
 }

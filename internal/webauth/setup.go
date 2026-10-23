@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"strings"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
@@ -90,6 +91,7 @@ func (s *Service) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("root user created", "email", root.Email)
+	s.record(r, root, "", "auth.setup", "root", audit.OK, true)
 	// The new session may only register a second factor until one exists.
 	if err := s.startSession(w, r, root.ID, store.SessionEnrollment); err != nil {
 		s.fail(w, r, err)

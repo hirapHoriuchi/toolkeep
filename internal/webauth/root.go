@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
@@ -64,6 +65,7 @@ func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
+		s.record(r, store.User{}, email, "auth.root.password", "", audit.Denied, false)
 		again(http.StatusUnauthorized, "err.login")
 		return
 	}
@@ -73,6 +75,7 @@ func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if locked(cred.LockedUntil) || locked(cred.MFALockedUntil) {
+		s.record(r, u, "", "auth.root.password", "locked", audit.Denied, false)
 		again(http.StatusTooManyRequests, "err.locked")
 		return
 	}
@@ -87,6 +90,7 @@ func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.opts.Logger.Warn("root sign-in failed: wrong password", "remote", r.RemoteAddr)
+		s.record(r, u, "", "auth.root.password", "", audit.Denied, false)
 		again(http.StatusUnauthorized, "err.login")
 		return
 	}
@@ -120,6 +124,7 @@ func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) rootSignedIn(r *http.Request, u store.User) {
 	s.opts.Logger.Warn("root signed in", "remote", r.RemoteAddr)
+	s.record(r, u, "", "auth.signin", "root", audit.OK, true)
 	s.notifyRoot(u.Email, "Drawbridge: root signed in",
 		fmt.Sprintf("The root account signed in to %s at %s from %s.\n\nIf this was not you, reset the root password from the server shell and review the audit log.\n",
 			s.opts.PublicURL, time.Now().UTC().Format(time.RFC1123), r.RemoteAddr))
@@ -289,6 +294,7 @@ func (s *Service) mfaVerify(m mfaMode) http.HandlerFunc {
 				return
 			}
 			s.opts.Logger.Warn("root second-factor check failed: wrong code", "remote", r.RemoteAddr)
+			s.record(r, cur.User, "", "auth.root.mfa", "code", audit.Denied, false)
 			s.opts.UI.Render(w, r, http.StatusUnauthorized, "login_mfa", ui.Page{Title: "mfa.title", Error: "err.code", Data: d})
 			return
 		}

@@ -18,6 +18,7 @@ import (
 	"github.com/pquerna/otp/hotp"
 	"github.com/pquerna/otp/totp"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
@@ -105,6 +106,7 @@ func (s *Service) factorSession(w http.ResponseWriter, r *http.Request) (Signed,
 // to an authenticated one under a new token and ends every other enrollment session.
 func (s *Service) factorAdded(w http.ResponseWriter, r *http.Request, cur Signed, kind string) bool {
 	s.opts.Logger.Warn("root added a second factor", "kind", kind)
+	s.record(r, cur.User, "", "auth.factor.add", kind, audit.OK, true)
 	if cur.Session.State != store.SessionEnrollment {
 		return true
 	}
@@ -135,6 +137,7 @@ func (s *Service) deleteFactor(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 	default:
 		s.opts.Logger.Warn("root removed a second factor", "factor", r.PathValue("id"))
+		s.record(r, cur.User, "", "auth.factor.remove", r.PathValue("id"), audit.OK, true)
 		s.notifyRoot(cur.User.Email, "Drawbridge: a root second factor was removed",
 			"A second factor was removed from the root account. If this was not you, reset root from the server shell.\n")
 		http.Redirect(w, r, "/account", http.StatusSeeOther)
@@ -518,6 +521,7 @@ func (s *Service) mfaWebAuthnFinish(m mfaMode) http.HandlerFunc {
 				return
 			}
 			s.opts.Logger.Warn("root second-factor check failed: security key", "err", err)
+			s.record(r, cur.User, "", "auth.root.mfa", "security key", audit.Denied, false)
 			http.Error(w, "verification failed", http.StatusUnauthorized)
 			return
 		}
