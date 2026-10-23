@@ -9,7 +9,9 @@ services:
     ports:
       - "${DRAWBRIDGE_PORT:-8080}:8080"
     environment:
-      DRAWBRIDGE_DATABASE_URL: postgres://drawbridge:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/drawbridge?sslmode=disable
+      # The password is passed separately so characters like / or % need no URL escaping.
+      DRAWBRIDGE_DATABASE_URL: postgres://drawbridge@postgres:5432/drawbridge?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
       DRAWBRIDGE_CACHE_URL: redis://valkey:6379/0
       DRAWBRIDGE_LOG_LEVEL: ${DRAWBRIDGE_LOG_LEVEL:-info}
     depends_on:

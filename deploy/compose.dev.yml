@@ -18,7 +18,8 @@ services:
       - gomod:/go/pkg/mod
       - gobuild:/root/.cache/go-build
     environment:
-      DRAWBRIDGE_TEST_DATABASE_URL: postgres://drawbridge:${POSTGRES_PASSWORD}@postgres:5432/drawbridge?sslmode=disable
+      DRAWBRIDGE_TEST_DATABASE_URL: postgres://drawbridge@postgres:5432/drawbridge?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       DRAWBRIDGE_TEST_CACHE_URL: redis://valkey:6379/0
     command: ["sh", "-c", "go vet ./... && go test -race ./..."]
     depends_on:
