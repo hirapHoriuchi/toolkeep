@@ -139,3 +139,59 @@ func TestArchiveKeepsRowsWhenWritingFails(t *testing.T) {
 		t.Error("events were deleted although the archive could not be written")
 	}
 }
+
+type flakyMail struct {
+	mailbox
+	fail int
+}
+
+func (m *flakyMail) Send(ctx context.Context, to, subject, body string) error {
+	m.mu.Lock()
+	if m.fail > 0 {
+		m.fail--
+		m.mu.Unlock()
+		return io.ErrUnexpectedEOF
+	}
+	m.mu.Unlock()
+	return m.mailbox.Send(ctx, to, subject, body)
+}
+
+// A digest that fails to send is not reported as sent, and events recorded after the
+// recorder stopped go to the log rather than blocking or vanishing.
+func TestDigestRetriesAndLateEvents(t *testing.T) {
+	s := testdb.New(t)
+	setup := secret.NewToken()
+	_ = s.SetSetupToken(context.Background(), secret.Hash(setup))
+	if _, err := s.CreateRoot(context.Background(), secret.Hash(setup), "root@example.com", "x"); err != nil {
+		t.Fatal(err)
+	}
+	mail := &flakyMail{fail: 1}
+	var logged strings.Builder
+	var logMu sync.Mutex
+	logger := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		return logged.Write(p)
+	}), nil))
+	r := audit.NewRecorder(s, mail, logger)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	r.Record(audit.Event{ActorEmail: "root@example.com", Action: "admin.groups.create", Target: "first", Notify: true})
+	cancel()
+	<-done
+	if len(mail.sent) != 0 {
+		t.Fatalf("sent despite failure: %q", mail.sent)
+	}
+	r.Record(audit.Event{ActorEmail: "late@example.com", Action: "tool.call", Target: "late/tool"})
+	logMu.Lock()
+	if !strings.Contains(logged.String(), "late/tool") {
+		t.Errorf("late event not logged: %s", logged.String())
+	}
+	logMu.Unlock()
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
