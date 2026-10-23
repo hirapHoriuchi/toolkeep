@@ -134,23 +134,13 @@ func (s *Store) CheckEmailOTP(ctx context.Context, userID string, codeHash []byt
 	return ok, err
 }
 
-// CompleteMFA replaces a pending session with a fully signed-in one under a new token,
-// so a token observed before the second factor is useless afterwards.
-func (s *Store) CompleteMFA(ctx context.Context, oldHash, newHash []byte, ttl time.Duration) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var userID string
-		err := tx.QueryRow(ctx, `
-			DELETE FROM web_sessions WHERE token_hash = $1 AND mfa_pending AND expires_at > now()
-			RETURNING user_id`, oldHash).Scan(&userID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO web_sessions (token_hash, user_id, mfa_pending, expires_at)
-			VALUES ($1, $2, false, now() + $3 * interval '1 second')`, newHash, userID, seconds(ttl))
-		return err
-	})
+// AdvanceTOTP records that a TOTP code for counter was accepted. It succeeds only if
+// counter is newer than the last accepted one, so two concurrent submissions of the same
+// code cannot both pass.
+func (s *Store) AdvanceTOTP(ctx context.Context, id string, counter uint64, state json.RawMessage) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE mfa_factors SET credential = $3, last_used_at = now()
+		WHERE id = $1 AND kind = 'totp' AND COALESCE((credential->>'last_counter')::numeric, 0) < $2`,
+		id, int64(counter), state)
+	return err == nil && tag.RowsAffected() == 1, err
 }
