@@ -6,12 +6,12 @@ import { ErrorText, Page, run, useLoad } from "../ui";
 // Matrix shows which groups may use which tool sets. A cell attaches the tool set's
 // managed policy to the group.
 export function Matrix() {
-  const load = () => Promise.all([api.groups(), api.toolsets(), api.attachments()]);
+  const load = () => Promise.all([api.directory(), api.attachments()]);
   const { data, error, reload } = useLoad(load);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   if (!data) return <Page title={t("nav_matrix")}>{error ? <ErrorText error={error} /> : <p>{t("loading")}</p>}</Page>;
-  const [groups, toolsets, attachments] = data;
+  const [{ groups, toolsets }, attachments] = data;
   const has = (policyId: string, groupId: string) =>
     attachments.some((a) => a.policyId === policyId && a.principalType === "group" && a.principalId === groupId);
 

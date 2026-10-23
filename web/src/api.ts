@@ -41,6 +41,7 @@ export interface ServerInput {
   headers?: Record<string, string>;
   auth?: AuthConfig;
   enabled: boolean;
+  /** Secrets per kind; a kind left out keeps what is stored. */
   secrets?: { headers?: Record<string, string>; clientSecret?: string };
 }
 
@@ -98,6 +99,13 @@ export interface Provider {
   enabled: boolean;
 }
 
+/** Directory holds the names every admin page may show, whatever its permissions. */
+export interface Directory {
+  users: Pick<User, "id" | "email" | "root" | "disabled">[];
+  groups: Pick<Group, "ID" | "Name" | "Description">[];
+  toolsets: Pick<Toolset, "ID" | "Name" | "Description" | "policyId">[];
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -125,6 +133,7 @@ const enc = encodeURIComponent;
 
 export const api = {
   me: () => call<Me>("GET", "/me"),
+  directory: () => call<Directory>("GET", "/directory"),
 
   servers: () => call<Server[]>("GET", "/servers"),
   createServer: (s: ServerInput) => call<{ name: string }>("POST", "/servers", s),

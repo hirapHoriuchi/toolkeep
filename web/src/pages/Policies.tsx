@@ -11,13 +11,13 @@ const example = {
 };
 
 export function Policies() {
-  const load = () => Promise.all([api.policies(), api.attachments(), api.groups(), api.users()]);
+  const load = () => Promise.all([api.policies(), api.attachments(), api.directory()]);
   const { data, error, reload } = useLoad(load);
   const [editing, setEditing] = useState<Policy | "new" | null>(null);
   const [attaching, setAttaching] = useState<Policy | null>(null);
   const [err, setErr] = useState("");
   if (!data) return <Page title={t("nav_policies")}>{error ? <ErrorText error={error} /> : <p>{t("loading")}</p>}</Page>;
-  const [policies, attachments, groups, users] = data;
+  const [policies, attachments, { groups, users }] = data;
   const principal = (a: Attachment) =>
     a.principalType === "group" ? "👥 " + (groups.find((g) => g.ID === a.principalId)?.Name ?? "?") : users.find((u) => u.id === a.principalId)?.email ?? "?";
 

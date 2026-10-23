@@ -1,17 +1,17 @@
 import { useState } from "react";
-import { api, type Group, type User } from "../api";
+import { api, type Directory, type Group } from "../api";
 import { t } from "../i18n";
 import { ErrorText, Field, Modal, Page, confirmDelete, run, useLoad } from "../ui";
 
 export function Groups() {
   const groups = useLoad(api.groups);
-  const users = useLoad(api.users);
+  const dir = useLoad(api.directory);
   const [editing, setEditing] = useState<Group | "new" | null>(null);
   const [err, setErr] = useState("");
-  const email = (id: string) => users.data?.find((u) => u.id === id)?.email ?? id;
+  const email = (id: string) => dir.data?.users.find((u) => u.id === id)?.email ?? id;
   return (
     <Page title={t("nav_groups")} actions={<button onClick={() => setEditing("new")}>{t("add")}</button>}>
-      <ErrorText error={groups.error || users.error || err} />
+      <ErrorText error={groups.error || dir.error || err} />
       {!groups.data ? (
         <p>{t("loading")}</p>
       ) : groups.data.length === 0 ? (
@@ -46,10 +46,10 @@ export function Groups() {
           </tbody>
         </table>
       )}
-      {editing && users.data && (
+      {editing && dir.data && (
         <GroupForm
           group={editing === "new" ? undefined : editing}
-          users={users.data}
+          users={dir.data.users}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -61,7 +61,7 @@ export function Groups() {
   );
 }
 
-function GroupForm({ group, users, onClose, onSaved }: { group?: Group; users: User[]; onClose: () => void; onSaved: () => void }) {
+function GroupForm({ group, users, onClose, onSaved }: { group?: Group; users: Directory["users"]; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(group?.Name ?? "");
   const [description, setDescription] = useState(group?.Description ?? "");
   const [members, setMembers] = useState(new Set(group?.Members ?? []));

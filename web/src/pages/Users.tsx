@@ -5,12 +5,12 @@ import { ErrorText, Field, Modal, Page, run, useLoad } from "../ui";
 
 export function Users() {
   const users = useLoad(api.users);
-  const groups = useLoad(api.groups);
+  const dir = useLoad(api.directory);
   const [adding, setAdding] = useState(false);
   const [inspect, setInspect] = useState<User | null>(null);
   const [filter, setFilter] = useState("");
   const [err, setErr] = useState("");
-  const groupName = (id: string) => groups.data?.find((g) => g.ID === id)?.Name ?? id;
+  const groupName = (id: string) => dir.data?.groups.find((g) => g.ID === id)?.Name ?? id;
   const shown = (users.data ?? []).filter((u) => (u.email + " " + u.displayName).toLowerCase().includes(filter.toLowerCase()));
   return (
     <Page title={t("nav_users")} actions={<button onClick={() => setAdding(true)}>{t("add")}</button>}>
