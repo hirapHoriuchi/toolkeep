@@ -135,6 +135,27 @@ func validResource(r string) bool {
 	return false
 }
 
+// MentionsAdmin reports whether a policy document allows or denies any admin:* action,
+// directly or through a wildcard. Only root may create, change, attach or detach such
+// policies, or change who holds them, so partial administrators cannot raise anyone's
+// administrative rights, including their own.
+func MentionsAdmin(raw []byte) bool {
+	d, err := ParseDocument(raw)
+	if err != nil {
+		return true // be conservative about documents that do not parse
+	}
+	for _, st := range d.Statements {
+		for _, a := range st.Actions {
+			for _, k := range KnownActions {
+				if strings.HasPrefix(k, "admin:") && Match(a, k) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // ValidToolsetItem reports whether a tool set item is a SERVER/TOOL pattern or a skill.
 func ValidToolsetItem(item string) bool {
 	if strings.HasPrefix(item, skillPrefix) {
