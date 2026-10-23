@@ -5,19 +5,20 @@
     { "name": "admins", "description": "Dummy group: full administration", "members": ["admin@example.com"] }
   ],
   "toolsets": [
-    { "name": "echo-only", "items": ["fake/echo"] }
+    { "name": "echo-only", "items": ["fake/echo", "mgw:skill/echo-guide"] }
   ],
   "policies": [
     {
       "name": "FakeTools",
       "document": { "statements": [
-        { "effect": "Allow", "actions": ["mcp:CallTool"], "resources": ["mgw:server/fake", "mgw:server/fakeauth", "mgw:server/fakekey"] }
+        { "effect": "Allow", "actions": ["mcp:CallTool"], "resources": ["mgw:server/fake", "mgw:server/fakeauth", "mgw:server/fakekey"] },
+        { "effect": "Allow", "actions": ["skill:Use"], "resources": ["mgw:skill/*"] }
       ] }
     },
     {
       "name": "EchoOnly",
       "document": { "statements": [
-        { "effect": "Allow", "actions": ["mcp:CallTool"], "resources": ["mgw:toolset/echo-only"] }
+        { "effect": "Allow", "actions": ["mcp:CallTool", "skill:Use"], "resources": ["mgw:toolset/echo-only"] }
       ] }
     }
   ],

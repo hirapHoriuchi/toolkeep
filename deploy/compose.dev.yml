@@ -12,9 +12,11 @@ services:
         VERSION: dev
     environment:
       DRAWBRIDGE_UPSTREAMS_FILE: /etc/drawbridge/upstreams.json
+      DRAWBRIDGE_SKILLS_DIR: /etc/drawbridge/skills
       FAKE_UPSTREAM_AUTH: Bearer ${FAKE_UPSTREAM_TOKEN}
     volumes:
       - ./dev-upstreams.json:/etc/drawbridge/upstreams.json:ro
+      - ./dev-skills:/etc/drawbridge/skills:ro
     depends_on:
       fakeupstream:
         condition: service_healthy
