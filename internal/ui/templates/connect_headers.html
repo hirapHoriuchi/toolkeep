@@ -1,0 +1,13 @@
+{{define "content"}}
+<p class="muted">{{t .Lang "conn.keysintro" .Data.Server}}</p>
+<form method="post" action="/connections/{{.Data.Server}}/headers">
+{{range .Data.Fields}}
+<label for="f-{{.Header}}">{{if .Label}}{{.Label}}{{else}}{{.Header}}{{end}}</label>
+<input type="{{if .Secret}}password{{else}}text{{end}}" id="f-{{.Header}}" name="{{.Header}}" autocomplete="off">
+{{end}}
+<p class="muted">{{t .Lang "conn.json"}}</p>
+<textarea name="json" rows="4" style="width:100%;font-family:monospace" placeholder='{"Header-Name": "value"}'></textarea>
+<button type="submit">{{t .Lang "action.save"}}</button>
+</form>
+<a class="button secondary" href="/connections">{{t .Lang "action.back"}}</a>
+{{end}}

@@ -1,0 +1,23 @@
+{{define "content"}}
+<p class="muted">{{t .Lang "acct.signedin" .Data.Email}}</p>
+<h2>{{t .Lang "conn.accounts"}}</h2>
+{{if not .Data.Rows}}<p class="muted">{{t .Lang "conn.none"}}</p>{{end}}
+<ul class="list">
+{{range .Data.Rows}}
+<li><span>{{.Name}} <span class="muted">· {{if .Connected}}{{t $.Lang "conn.since" .Since}}{{else}}{{t $.Lang "conn.not"}}{{end}}</span></span>
+<span>
+{{if .Connected}}<form method="post" action="/connections/{{.Name}}/disconnect"><button type="submit" class="danger">{{t $.Lang "conn.disconnect"}}</button></form>
+{{else}}<a class="button" href="/connections/{{.Name}}/connect">{{t $.Lang "conn.connect"}}</a>{{end}}
+</span></li>
+{{end}}
+</ul>
+<h2>{{t .Lang "conn.setup"}}</h2>
+<p class="muted">{{t .Lang "conn.url"}}</p>
+<p><code>{{.Data.MCPURL}}</code></p>
+<p class="muted">Claude Code</p>
+<p><code>{{.Data.Code}}</code></p>
+<p class="muted">{{t .Lang "conn.desktop"}}</p>
+<pre><code>{{.Data.Desktop}}</code></pre>
+<hr>
+<a class="button secondary" href="/account">{{t .Lang "acct.title"}}</a>
+{{end}}

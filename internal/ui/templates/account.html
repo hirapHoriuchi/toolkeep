@@ -17,6 +17,8 @@
 <p class="warn">{{t .Lang "acct.weak"}}</p>
 {{end}}
 <hr>
+{{else}}
+<a class="button" href="/connections">{{t .Lang "acct.connections"}}</a>
 {{end}}
 <form method="post" action="/logout"><button type="submit" class="secondary">{{t .Lang "action.out"}}</button></form>
 {{end}}
