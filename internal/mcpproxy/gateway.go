@@ -50,7 +50,9 @@ type Options struct {
 	// It must agree with the UserID the SDK sees in auth.TokenInfo, which is what binds
 	// an existing session to its owner.
 	Identity func(*http.Request) string
-	Logger   *slog.Logger
+	// ConnectURL returns the page where a user connects their account for a server.
+	ConnectURL func(server string) string
+	Logger     *slog.Logger
 }
 
 // Gateway keeps one MCP server per identity, holding exactly the tools that identity may
@@ -240,6 +242,11 @@ func (g *Gateway) handler(id, name string) mcp.ToolHandler {
 			Identity: id, Server: e.Server, Tool: e.Original, Arguments: req.Params.Arguments,
 		})
 		if err != nil {
+			var needs *upstream.NeedsConnection
+			if errors.As(err, &needs) && g.opts.ConnectURL != nil {
+				return toolError(fmt.Sprintf("Connect your %s account first: open %s in your browser, then try again.",
+					e.Server, g.opts.ConnectURL(e.Server))), nil
+			}
 			g.opts.Logger.Warn("upstream tool call failed", "upstream", e.Server, "tool", e.Original, "err", err)
 			return toolError(describe(e.Server, err)), nil
 		}
