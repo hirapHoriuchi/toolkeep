@@ -42,6 +42,9 @@ type ServerConfig struct {
 	// Source is "file" for servers from the configuration file and "admin" for those
 	// registered in the admin UI.
 	Source string `json:"-"`
+	// Generation identifies the destination and sign-in settings of a registered server;
+	// credentials are stored only for the generation they were obtained under.
+	Generation int64 `json:"-"`
 }
 
 // Server sources.

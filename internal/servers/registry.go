@@ -152,7 +152,7 @@ func (r *Registry) decode(rec store.ServerRecord) (upstream.ServerConfig, error)
 	if err := json.Unmarshal(rec.Definition, &cfg); err != nil {
 		return cfg, err
 	}
-	cfg.Name, cfg.Source = rec.Name, upstream.SourceAdmin
+	cfg.Name, cfg.Source, cfg.Generation = rec.Name, upstream.SourceAdmin, rec.Generation
 	if len(rec.Secrets) > 0 {
 		plain, err := r.box.Open(rec.Secrets, additional(rec.Name))
 		if err != nil {
@@ -226,44 +226,45 @@ func (r *Registry) Save(ctx context.Context, cfg upstream.ServerConfig, update S
 	}
 	// Environment-based secrets are for the configuration file only.
 	cfg.SecretHeaders, cfg.Auth.ClientSecretEnv = nil, ""
-	var secrets Secrets
 	purge := false
-	rec, err := r.store.Server(ctx, cfg.Name)
-	switch {
-	case err == nil:
-		old, err := r.decode(rec)
+	// The stored server is read and compared under the row lock the save holds.
+	err := r.store.SaveServer(ctx, cfg.Name, func(rec *store.ServerRecord) (store.ServerRecord, bool, error) {
+		var secrets Secrets
+		purge = false
+		if rec != nil {
+			old, err := r.decode(*rec)
+			if err != nil {
+				return store.ServerRecord{}, false, err
+			}
+			if trustChanged(old, cfg) {
+				purge = true
+			} else {
+				secrets = Secrets{Headers: old.SecretValues, ClientSecret: old.Auth.ClientSecretValue}
+			}
+		}
+		if update.Headers != nil {
+			secrets.Headers = *update.Headers
+		}
+		if update.ClientSecret != nil {
+			secrets.ClientSecret = *update.ClientSecret
+		}
+		check := cfg
+		check.SecretValues, check.Auth.ClientSecretValue = secrets.Headers, secrets.ClientSecret
+		if err := upstream.Validate([]upstream.ServerConfig{check}); err != nil {
+			return store.ServerRecord{}, false, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		def, err := json.Marshal(cfg)
 		if err != nil {
-			return err
+			return store.ServerRecord{}, false, err
 		}
-		if trustChanged(old, cfg) {
-			purge = true
-		} else {
-			secrets = Secrets{Headers: old.SecretValues, ClientSecret: old.Auth.ClientSecretValue}
+		next := store.ServerRecord{Name: cfg.Name, Definition: def, Enabled: enabled}
+		if len(secrets.Headers) > 0 || secrets.ClientSecret != "" {
+			data, _ := json.Marshal(secrets)
+			next.Secrets = r.box.Seal(data, additional(cfg.Name))
 		}
-	case !errors.Is(err, store.ErrNotFound):
-		return err
-	}
-	if update.Headers != nil {
-		secrets.Headers = *update.Headers
-	}
-	if update.ClientSecret != nil {
-		secrets.ClientSecret = *update.ClientSecret
-	}
-	check := cfg
-	check.SecretValues, check.Auth.ClientSecretValue = secrets.Headers, secrets.ClientSecret
-	if err := upstream.Validate([]upstream.ServerConfig{check}); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	def, err := json.Marshal(cfg)
+		return next, purge, nil
+	})
 	if err != nil {
-		return err
-	}
-	next := store.ServerRecord{Name: cfg.Name, Definition: def, Enabled: enabled}
-	if len(secrets.Headers) > 0 || secrets.ClientSecret != "" {
-		data, _ := json.Marshal(secrets)
-		next.Secrets = r.box.Seal(data, additional(cfg.Name))
-	}
-	if err := r.store.SaveServer(ctx, next, purge); err != nil {
 		return err
 	}
 	if purge {
