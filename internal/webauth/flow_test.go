@@ -219,3 +219,48 @@ func TestOpenRedirectIsBlocked(t *testing.T) {
 		t.Error("external next URL carried into the sign-in page")
 	}
 }
+
+// enrolEmail registers e-mail codes as root's first factor and signs out.
+func (s *site) enrolEmail() {
+	s.t.Helper()
+	if code, _, body := s.post("/account/factors/email", nil); code != http.StatusOK {
+		s.t.Fatalf("enrol start: %d %s", code, body)
+	}
+	if code, loc, _ := s.post("/account/factors/email/confirm", url.Values{"code": {s.mail.code(s.t)}}); code != http.StatusSeeOther || loc != "/account" {
+		s.t.Fatalf("enrol confirm: %d %s", code, loc)
+	}
+	s.post("/logout", nil)
+}
+
+func TestMFALockoutSurvivesPasswordReentry(t *testing.T) {
+	s := newSite(t)
+	s.setup()
+	s.enrolEmail()
+	for round := range 4 {
+		if code, _, _ := s.post("/login/root", url.Values{"email": {rootEmail}, "password": {rootPassword}}); code != http.StatusSeeOther {
+			if round == 0 {
+				t.Fatalf("password step: %d", code)
+			}
+			if code != http.StatusTooManyRequests {
+				t.Fatalf("round %d: password step returned %d", round, code)
+			}
+			return // locked, as it should be
+		}
+		for range 2 {
+			s.post("/login/mfa/verify", url.Values{"code": {"000000"}})
+		}
+	}
+	t.Error("wrong codes across password re-entries did not lock the account")
+}
+
+func TestEnrollmentSessionCannotReachOtherPages(t *testing.T) {
+	s := newSite(t)
+	s.setup()
+	// Before any second factor exists, root may manage factors but nothing else.
+	if code, _, _ := s.get("/account"); code != http.StatusOK {
+		t.Errorf("account page: %d", code)
+	}
+	if code, loc, _ := s.get("/account/reauth"); code != http.StatusSeeOther || loc != "/login/root" {
+		t.Errorf("reauth from enrollment: %d %s", code, loc)
+	}
+}

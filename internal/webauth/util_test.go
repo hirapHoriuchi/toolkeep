@@ -18,6 +18,10 @@ func TestSafeNext(t *testing.T) {
 		"//evil.example/path":  "/account",
 		"/\\evil.example":      "/account",
 		"javascript:alert(1)":  "/account",
+		"/\t/evil.example":     "/account", // browsers drop the tab, leaving //evil.example
+		"/\n/evil.example":     "/account",
+		"/%09/evil.example":    "/%09/evil.example", // still escaped, so still a path
+		"/ok/\\evil":           "/account",
 	} {
 		if got := safeNext(in); got != want {
 			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
@@ -62,7 +66,9 @@ func TestEmailFrom(t *testing.T) {
 		{store.ProviderGoogle, idClaims{Email: "a@example.com", EmailVerified: &yes}, "a@example.com", true},
 		{store.ProviderGoogle, idClaims{Email: "a@example.com", EmailVerified: &no}, "", false},
 		{store.ProviderOIDC, idClaims{Email: "a@example.com"}, "", false}, // verification required
-		{store.ProviderMicrosoft, idClaims{Email: "a@example.com"}, "a@example.com", true},
+		{store.ProviderMicrosoft, idClaims{Email: "a@example.com", EmailDomainVerified: &yes}, "a@example.com", true},
+		{store.ProviderMicrosoft, idClaims{Email: "a@example.com", PreferredUsername: "upn@example.com"}, "upn@example.com", true},               // unverified domain: use the UPN
+		{store.ProviderMicrosoft, idClaims{Email: "a@example.com", EmailDomainVerified: &yes, IDP: "https://sts.windows.net/other/"}, "", false}, // guest
 		{store.ProviderMicrosoft, idClaims{PreferredUsername: "b@example.com"}, "b@example.com", true},
 		{store.ProviderMicrosoft, idClaims{PreferredUsername: "not-an-email"}, "", false},
 	}
