@@ -10,6 +10,7 @@ import (
 
 	"drawbridge/internal/mcpproxy"
 	"drawbridge/internal/store"
+	"drawbridge/internal/upstream"
 )
 
 // ChangeChannel is the pub/sub channel that announces access changes to every replica.
@@ -212,9 +213,44 @@ func (e *Engine) Explain(userID, action, resource string) Decision {
 	return d
 }
 
-// CanUseTool implements mcpproxy.Authorizer.
+// CanUseTool implements mcpproxy.Authorizer. The connect placeholder of a per-user
+// server is open to anyone who may use at least one of the server's tools.
 func (e *Engine) CanUseTool(userID string, entry mcpproxy.Entry) bool {
+	if entry.Original == upstream.ConnectTool {
+		return e.CanUseServer(userID, entry.Server)
+	}
 	return e.Allowed(userID, ActionCallTool, ToolResource(entry.Server, entry.Original))
+}
+
+// CanUseServer reports whether some Allow could grant the user a tool of server, and no
+// Deny covers the whole server. It decides who may connect their account to a per-user
+// server before its tools are known.
+func (e *Engine) CanUseServer(userID, server string) bool {
+	e.mu.RLock()
+	rules := e.snap.rules[userID]
+	e.mu.RUnlock()
+	target := toolPrefix + server + "/"
+	allowed := false
+	for _, r := range rules {
+		if !matchAny(r.actions, ActionCallTool) {
+			continue
+		}
+		for _, res := range r.resources {
+			switch r.effect {
+			case Allow:
+				lit, _, _ := strings.Cut(res, "*")
+				// The pattern reaches into this server's tools, or names some of them.
+				if strings.HasPrefix(target, lit) || strings.HasPrefix(lit, target) {
+					allowed = true
+				}
+			case Deny:
+				if Match(res, target) && Match(res, target+"any") {
+					return false
+				}
+			}
+		}
+	}
+	return allowed
 }
 
 // Users returns the IDs of every user who has at least one rule, for reverse lookups.

@@ -156,3 +156,43 @@ func TestBuiltinAllTools(t *testing.T) {
 		t.Error("AllTools did not grant every tool")
 	}
 }
+
+func TestCanUseServer(t *testing.T) {
+	_, e, u := setup(t)
+	ann, cat := u["ann@example.com"].ID, u["cat@example.com"].ID
+	tests := []struct {
+		user, server string
+		want         bool
+	}{
+		{ann, "ads", true},     // via the tool set's ads/*
+		{ann, "wiki", true},    // the tool set names wiki/get_* only
+		{ann, "github", false}, // nothing about github
+		{cat, "wiki", true},    // mgw:server/wiki
+		{cat, "wikis", false},  // must not match a server with a longer name
+		{"nobody", "wiki", false},
+	}
+	for _, tt := range tests {
+		if got := e.CanUseServer(tt.user, tt.server); got != tt.want {
+			t.Errorf("CanUseServer(%s, %s) = %v, want %v", tt.user, tt.server, got, tt.want)
+		}
+	}
+	// The connect placeholder follows CanUseServer.
+	if !e.CanUseTool(ann, mcpproxy.Entry{Server: "wiki", Original: "drawbridge_connect"}) {
+		t.Error("a user with some wiki tools cannot see the connect placeholder")
+	}
+}
+
+func TestDenyOnWholeServerHidesPlaceholder(t *testing.T) {
+	s, e, u := setup(t)
+	err := s.ApplyAccess(ctx, store.AccessConfig{
+		Policies:    []store.PolicyConfig{{Name: "NoWiki", Document: doc(`{"effect":"Deny","actions":["mcp:*"],"resources":["mgw:tool/wiki/*"]}`)}},
+		Attachments: []store.AttachmentConfig{{Policy: "NoWiki", User: "cat@example.com"}},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.Reload(ctx)
+	if e.CanUseServer(u["cat@example.com"].ID, "wiki") {
+		t.Error("a deny on every wiki tool still allows connecting to wiki")
+	}
+}
