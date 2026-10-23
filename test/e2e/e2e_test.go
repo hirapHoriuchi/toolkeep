@@ -18,8 +18,12 @@ import (
 	"drawbridge/internal/testutil/oauthflow"
 )
 
-// seededUser is registered by deploy/dev-seed.sh.
-const seededUser = "user@example.com"
+// Users registered by deploy/dev-seed.sh: seededUser may use every fake tool,
+// limitedUser only fake/echo (deploy/dev-access.json).
+const (
+	seededUser  = "user@example.com"
+	limitedUser = "limited@example.com"
+)
 
 func gatewayURL(t *testing.T) string {
 	t.Helper()
@@ -171,5 +175,29 @@ func TestUnregisteredUserCannotConnect(t *testing.T) {
 	_, err := connectAs(t, "stranger@example.com")
 	if !errors.Is(err, oauthflow.ErrDenied) {
 		t.Errorf("unregistered user: err = %v, want sign-in to be refused", err)
+	}
+}
+
+func TestPoliciesLimitTools(t *testing.T) {
+	cs, err := connectAs(t, limitedUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+	}
+	if !slices.Equal(names, []string{"fake__echo"}) {
+		t.Errorf("limited user sees %v, want only fake__echo", names)
+	}
+	if out, isErr := call(t, cs, "fake__echo", map[string]any{"text": "ok"}); isErr || out != "ok" {
+		t.Errorf("allowed tool: %q (isError=%v)", out, isErr)
+	}
+	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fake__add", Arguments: map[string]any{"a": 1, "b": 1}}); err == nil {
+		t.Error("limited user called a tool outside the policy")
 	}
 }
