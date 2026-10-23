@@ -108,8 +108,12 @@ func (s *Store) ArchiveAudit(ctx context.Context, cutoff time.Time, batch int, w
 		if err := write(events); err != nil {
 			return archived, true, err
 		}
-		last := events[len(events)-1].ID
-		if _, err := conn.Exec(ctx, `DELETE FROM audit_log WHERE at < $1 AND id <= $2`, cutoff, last); err != nil {
+		ids := make([]int64, len(events))
+		for i, e := range events {
+			ids[i] = e.ID
+		}
+		// Delete exactly the rows that were written, nothing else.
+		if _, err := conn.Exec(ctx, `DELETE FROM audit_log WHERE id = ANY($1)`, ids); err != nil {
 			return archived, true, err
 		}
 		archived += len(events)
