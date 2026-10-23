@@ -8,6 +8,7 @@ import { Matrix } from "./pages/Matrix";
 import { Policies } from "./pages/Policies";
 import { Providers } from "./pages/Providers";
 import { Servers } from "./pages/Servers";
+import { Skills } from "./pages/Skills";
 import { Tools } from "./pages/Tools";
 import { Toolsets } from "./pages/Toolsets";
 import { Users } from "./pages/Users";
@@ -23,6 +24,7 @@ const routes: Route[] = [
   { path: "servers", label: "nav_servers", action: "admin:ManageServers", page: Servers },
   { path: "tools", label: "nav_tools", action: "admin:ManageToolsets", page: Tools },
   { path: "toolsets", label: "nav_toolsets", action: "admin:ManageToolsets", page: Toolsets },
+  { path: "skills", label: "nav_skills", action: "admin:ManageToolsets", page: Skills },
   { path: "groups", label: "nav_groups", action: "admin:ManageGroups", page: Groups },
   { path: "matrix", label: "nav_matrix", action: "admin:ManagePolicies", page: Matrix },
   { path: "policies", label: "nav_policies", action: "admin:ManagePolicies", page: Policies },

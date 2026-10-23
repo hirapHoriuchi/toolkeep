@@ -99,6 +99,13 @@ export interface Provider {
   enabled: boolean;
 }
 
+export interface Skill {
+  name: string;
+  description: string;
+  item: string;
+  files: string[];
+}
+
 export interface AuditEvent {
   id: number;
   at: string;
@@ -158,6 +165,7 @@ export const api = {
       `/tools?q=${enc(q)}&server=${enc(server)}&offset=${offset}&limit=${limit}`,
     ),
 
+  skills: () => call<Skill[]>("GET", "/skills"),
   toolsets: () => call<Toolset[]>("GET", "/toolsets"),
   saveToolset: (id: string, t: { name: string; description: string; items: string[] }) =>
     id ? call<{ id: string }>("PUT", "/toolsets/" + enc(id), t) : call<{ id: string }>("POST", "/toolsets", t),

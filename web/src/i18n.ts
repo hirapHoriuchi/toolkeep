@@ -13,6 +13,7 @@ const en = {
   nav_users: "Users",
   nav_providers: "Single sign-on",
   nav_audit: "Audit log",
+  nav_skills: "Skills",
   add: "Add",
   edit: "Edit",
   save: "Save",
@@ -86,6 +87,10 @@ const en = {
   auditWhat: "What",
   auditOutcome: "Outcome",
   auditMore: "Older events",
+  // skills
+  skillsHelp: "Agent Skills served from the skills directory. Add a skill's item to a tool set, or allow skill:Use on it in a policy.",
+  skillItem: "Item",
+  skillFiles: "Files",
 };
 
 type Key = keyof typeof en;
@@ -103,6 +108,7 @@ const ja: Partial<Record<Key, string>> = {
   nav_users: "ユーザー",
   nav_providers: "シングルサインオン",
   nav_audit: "監査ログ",
+  nav_skills: "スキル",
   add: "追加",
   edit: "編集",
   save: "保存",
@@ -167,6 +173,9 @@ const ja: Partial<Record<Key, string>> = {
   auditWhat: "何を",
   auditOutcome: "結果",
   auditMore: "さらに古いイベント",
+  skillsHelp: "スキルディレクトリから配信している Agent Skills です。項目をツールセットに加えるか、ポリシーで skill:Use を許可してください。",
+  skillItem: "項目",
+  skillFiles: "ファイル",
 };
 
 const lang = navigator.language.toLowerCase().startsWith("ja") ? "ja" : "en";
