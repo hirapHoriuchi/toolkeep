@@ -8,6 +8,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"drawbridge/internal/access"
+	"drawbridge/internal/admin"
+	"drawbridge/internal/adminui"
 	"drawbridge/internal/cache"
 	"drawbridge/internal/config"
 	"drawbridge/internal/connections"
@@ -16,6 +18,7 @@ import (
 	"drawbridge/internal/oauthserver"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/server"
+	"drawbridge/internal/servers"
 	"drawbridge/internal/store"
 	"drawbridge/internal/ui"
 	"drawbridge/internal/upstream"
@@ -94,9 +97,15 @@ func runServe(ctx context.Context) error {
 		Store: db, Box: box, Auth: web, UI: pages, PublicURL: cfg.PublicURL,
 		MCPURL: cfg.PublicURL.String() + server.MCPPath, Logger: logger, HTTPClient: outbound,
 	})
-	pool := upstream.NewPool(upstreams, impl, conns, logger)
+	pool := upstream.NewPool(nil, impl, conns, logger)
 	defer pool.Close()
 	conns.SetServers(pool)
+	// Servers come from the configuration file (read-only) and the admin UI (database).
+	registry := servers.New(db, box, upstreams, pool, logger)
+	if err := registry.Reload(ctx); err != nil {
+		return err
+	}
+	go registry.Watch(ctx, kv.Subscribe(ctx, servers.ChangeChannel))
 
 	rules := access.NewEngine(db, logger)
 	if err := rules.Reload(ctx); err != nil {
@@ -139,6 +148,15 @@ func runServe(ctx context.Context) error {
 	web.Routes(mux)
 	oauth.Routes(mux)
 	conns.Routes(mux)
+	mux.Handle("/api/admin/", admin.New(admin.Options{
+		Store: db, Box: box, Auth: web, Rules: rules, Registry: registry, Pool: pool, Cache: kv, Logger: logger,
+		SealProviderSecret: web.SealProviderSecret,
+	}))
+	mux.Handle("GET /admin/", adminui.Handler())
+	mux.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
+	web.SetAdminCheck(func(u store.User) bool {
+		return u.IsRoot || rules.Allowed(u.ID, access.ActionAccessUI, access.AdminResource())
+	})
 	mux.Handle(server.MCPPath, oauth.Protect(gw.Handler()))
 
 	// MCP and the OAuth client endpoints are called by applications with bearer tokens or
