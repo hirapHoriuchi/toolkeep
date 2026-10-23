@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"drawbridge/internal/audit"
 	"drawbridge/internal/upstream"
 )
 
@@ -57,7 +58,9 @@ type Options struct {
 	UserCatalog func(identity string) Catalog
 	// OnNewIdentity runs when an identity first connects, e.g. to fetch its own tool lists.
 	OnNewIdentity func(identity string)
-	Logger        *slog.Logger
+	// Audit records every tool call (without its arguments); nil records nothing.
+	Audit  *audit.Recorder
+	Logger *slog.Logger
 }
 
 // Gateway keeps one MCP server per identity, holding exactly the tools that identity may
@@ -256,11 +259,21 @@ func (g *Gateway) handler(id, name string) mcp.ToolHandler {
 			}
 		}
 		if !ok || !g.opts.Authorizer.CanUseTool(id, e) {
+			g.opts.Audit.Record(audit.Event{ActorID: id, Action: "tool.call", Target: name, Outcome: audit.Denied})
 			return toolError(fmt.Sprintf("tool %q is not available to you", name)), nil
 		}
 
+		start := time.Now()
 		res, err := g.opts.Caller.CallTool(ctx, upstream.Call{
 			Identity: id, Server: e.Server, Tool: e.Original, Arguments: req.Params.Arguments,
+		})
+		outcome := audit.OK
+		if err != nil || (res != nil && res.IsError) {
+			outcome = audit.Failed
+		}
+		g.opts.Audit.Record(audit.Event{
+			ActorID: id, Action: "tool.call", Target: e.Server + "/" + e.Original, Outcome: outcome,
+			Details: map[string]any{"ms": time.Since(start).Milliseconds()},
 		})
 		if err != nil {
 			var needs *upstream.NeedsConnection
