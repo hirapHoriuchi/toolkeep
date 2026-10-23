@@ -50,20 +50,38 @@ func (s *Store) Server(ctx context.Context, name string) (ServerRecord, error) {
 	return one[ServerRecord](rows, err)
 }
 
-// SaveServer creates or replaces a registered server. keepSecrets leaves the stored
-// secrets untouched, for edits that do not change them.
-func (s *Store) SaveServer(ctx context.Context, r ServerRecord, keepSecrets bool) error {
+// SaveServer creates or replaces a registered server. purgeCredentials also removes its
+// users' credentials and the gateway's client registrations in the same transaction, for
+// changes to where credentials would be sent.
+func (s *Store) SaveServer(ctx context.Context, r ServerRecord, purgeCredentials bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO upstream_servers (name, definition, secrets, enabled) VALUES ($1, $2, $3, $4)
 			ON CONFLICT (name) DO UPDATE SET definition = EXCLUDED.definition, enabled = EXCLUDED.enabled,
-				secrets = CASE WHEN $5 THEN upstream_servers.secrets ELSE EXCLUDED.secrets END, updated_at = now()`,
-			r.Name, r.Definition, r.Secrets, r.Enabled, keepSecrets); err != nil {
+				secrets = EXCLUDED.secrets, updated_at = now()`,
+			r.Name, r.Definition, r.Secrets, r.Enabled); err != nil {
 			return err
+		}
+		if purgeCredentials {
+			if err := purgeServerCredentials(ctx, tx, r.Name); err != nil {
+				return err
+			}
 		}
 		_, err := tx.Exec(ctx, `UPDATE instance SET servers_version = servers_version + 1`)
 		return err
 	})
+}
+
+func purgeServerCredentials(ctx context.Context, tx pgx.Tx, name string) error {
+	for _, q := range []string{
+		`DELETE FROM upstream_connections WHERE server = $1`,
+		`DELETE FROM upstream_oauth_clients WHERE server = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeleteServer removes a registered server, its users' credentials and its client registration.
@@ -73,13 +91,8 @@ func (s *Store) DeleteServer(ctx context.Context, name string) error {
 		if err = notFoundIfNone(t.RowsAffected(), err); err != nil {
 			return err
 		}
-		for _, q := range []string{
-			`DELETE FROM upstream_connections WHERE server = $1`,
-			`DELETE FROM upstream_oauth_clients WHERE server = $1`,
-		} {
-			if _, err := tx.Exec(ctx, q, name); err != nil {
-				return err
-			}
+		if err := purgeServerCredentials(ctx, tx, name); err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE instance SET servers_version = servers_version + 1`)
 		return err
