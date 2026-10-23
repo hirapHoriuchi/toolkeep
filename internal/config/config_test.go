@@ -49,9 +49,13 @@ func TestLoadOverrides(t *testing.T) {
 		"DRAWBRIDGE_LOG_LEVEL":                 "debug",
 		"DRAWBRIDGE_UPSTREAMS_FILE":            "/etc/drawbridge/upstreams.json",
 		"DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL": "1m",
+		"DRAWBRIDGE_AUDIT_RETENTION_DAYS":      "30",
 	}))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.AuditRetention != 30*24*time.Hour || cfg.AuditDir != DefaultAuditDir {
+		t.Errorf("audit settings not applied: %+v", cfg)
 	}
 	if cfg.ListenAddr != ":9090" || cfg.ShutdownTimeout != 30*time.Second || cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("overrides not applied: %+v", cfg)

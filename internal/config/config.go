@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,8 @@ const (
 	DefaultListenAddr      = ":8080"
 	DefaultShutdownTimeout = 15 * time.Second
 	DefaultUpstreamRefresh = 5 * time.Minute
+	DefaultAuditRetention  = 365 // days
+	DefaultAuditDir        = "/var/lib/drawbridge/audit"
 )
 
 // Config holds all runtime settings.
@@ -42,6 +45,10 @@ type Config struct {
 	// smtps:// uses implicit TLS; smtp:// requires STARTTLS unless the host is local.
 	SMTPURL  *url.URL
 	SMTPFrom string // DRAWBRIDGE_SMTP_FROM, the sender address
+	// AuditRetention is how long audit events stay in the database before they are moved
+	// to compressed files in AuditDir (DRAWBRIDGE_AUDIT_RETENTION_DAYS, DRAWBRIDGE_AUDIT_DIR).
+	AuditRetention time.Duration
+	AuditDir       string
 }
 
 // Load reads the configuration from the process environment.
@@ -61,6 +68,11 @@ func load(getenv func(string) string) (Config, error) {
 		UpstreamsFile:   get("UPSTREAMS_FILE"),
 		UpstreamRefresh: DefaultUpstreamRefresh,
 		SMTPFrom:        get("SMTP_FROM"),
+		AuditRetention:  DefaultAuditRetention * 24 * time.Hour,
+		AuditDir:        DefaultAuditDir,
+	}
+	if v := get("AUDIT_DIR"); v != "" {
+		cfg.AuditDir = v
 	}
 
 	var errs []error
@@ -79,6 +91,13 @@ func load(getenv func(string) string) (Config, error) {
 	}{
 		{"SHUTDOWN_TIMEOUT", &cfg.ShutdownTimeout},
 		{"UPSTREAM_REFRESH_INTERVAL", &cfg.UpstreamRefresh},
+	}
+	if v := get("AUDIT_RETENTION_DAYS"); v != "" {
+		if days, err := strconv.Atoi(v); err != nil || days <= 0 {
+			errs = append(errs, fmt.Errorf("%sAUDIT_RETENTION_DAYS: want a positive number of days, got %q", envPrefix, v))
+		} else {
+			cfg.AuditRetention = time.Duration(days) * 24 * time.Hour
+		}
 	}
 	for _, d := range durations {
 		v := get(d.key)
