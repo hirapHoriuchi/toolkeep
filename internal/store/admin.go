@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -71,8 +72,14 @@ func (s *Store) DeleteGroup(ctx context.Context, id string) error {
 }
 
 // toolsetPolicyPrefix names the policy managed for each tool set, which grants it. The
-// group × tool set matrix attaches these policies.
+// group × tool set matrix attaches these policies. Custom policies may not use it.
 const toolsetPolicyPrefix = "toolset-"
+
+// ErrReservedName refuses custom policy names that managed policies use.
+var ErrReservedName = errors.New(`policy names starting with "toolset-" are reserved for tool sets`)
+
+// ReservedPolicyName reports whether a custom policy may not use name.
+func ReservedPolicyName(name string) bool { return strings.HasPrefix(name, toolsetPolicyPrefix) }
 
 // ToolsetPolicyName is the managed policy granting a tool set.
 func ToolsetPolicyName(toolset string) string { return toolsetPolicyPrefix + toolset }
@@ -117,10 +124,16 @@ func (s *Store) SaveToolset(ctx context.Context, id, name, description string, i
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, `
+		// Only ever update a managed policy; a custom policy with the same name is a conflict.
+		var pid string
+		err = tx.QueryRow(ctx, `
 			INSERT INTO policies (name, description, document, builtin) VALUES ($1, $2, $3, true)
-			ON CONFLICT (name) DO UPDATE SET document = EXCLUDED.document`,
-			ToolsetPolicyName(name), "Grants the tool set "+name+" (managed).", toolsetPolicyDoc(name))
+			ON CONFLICT (name) DO UPDATE SET document = EXCLUDED.document WHERE policies.builtin
+			RETURNING id`,
+			ToolsetPolicyName(name), "Grants the tool set "+name+" (managed).", toolsetPolicyDoc(name)).Scan(&pid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("policy %q: %w", ToolsetPolicyName(name), ErrConflict)
+		}
 		return err
 	})
 	return id, err
@@ -142,6 +155,9 @@ func (s *Store) DeleteToolset(ctx context.Context, id string) error {
 
 // SavePolicy creates or updates a custom policy. The document must be validated by the caller.
 func (s *Store) SavePolicy(ctx context.Context, id, name, description string, doc json.RawMessage) (string, error) {
+	if ReservedPolicyName(name) {
+		return "", ErrReservedName
+	}
 	err := s.accessTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		if id == "" {
@@ -218,4 +234,25 @@ func (s *Store) SetAttachment(ctx context.Context, a Attachment, attached bool) 
 func isForeignKeyViolation(err error) bool {
 	var pgErr interface{ SQLState() string }
 	return errors.As(err, &pgErr) && pgErr.SQLState() == "23503"
+}
+
+// GroupPolicies returns the documents of every policy attached to a group.
+func (s *Store) GroupPolicies(ctx context.Context, groupID string) ([]json.RawMessage, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.document FROM policy_attachments a JOIN policies p ON p.id = a.policy_id
+		WHERE a.principal_type = 'group' AND a.principal_id = $1`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[json.RawMessage])
+}
+
+// PolicyDocument returns one policy's document.
+func (s *Store) PolicyDocument(ctx context.Context, id string) (json.RawMessage, error) {
+	var doc json.RawMessage
+	err := s.pool.QueryRow(ctx, `SELECT document FROM policies WHERE id = $1`, id).Scan(&doc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return doc, err
 }

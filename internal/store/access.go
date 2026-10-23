@@ -218,6 +218,9 @@ func (s *Store) ApplyAccess(ctx context.Context, cfg AccessConfig, prune bool) e
 
 		policyNames := []string{}
 		for _, p := range cfg.Policies {
+			if ReservedPolicyName(p.Name) {
+				return fmt.Errorf("policy %q: %w", p.Name, ErrReservedName)
+			}
 			var builtin bool
 			err := tx.QueryRow(ctx, `SELECT builtin FROM policies WHERE name = $1`, p.Name).Scan(&builtin)
 			if err == nil && builtin {
