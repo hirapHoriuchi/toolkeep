@@ -54,7 +54,7 @@ func TestPoolListAndCall(t *testing.T) {
 		t.Error("first refresh must signal a change")
 	}
 
-	res, err := p.CallTool(context.Background(), "fake", "add", []byte(`{"a":2,"b":3}`))
+	res, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "add", Arguments: []byte(`{"a":2,"b":3}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestPoolWrongCredentials(t *testing.T) {
 	url := startFake(t, "dummy-token")
 	p := NewPool([]ServerConfig{{Name: "fake", URL: url}}, impl, discard)
 	defer p.Close()
-	_, err := p.CallTool(context.Background(), "fake", "echo", []byte(`{"text":"x"}`))
+	_, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "echo", Arguments: []byte(`{"text":"x"}`)})
 	if !errors.Is(err, ErrUnavailable) {
 		t.Errorf("err = %v, want ErrUnavailable", err)
 	}
@@ -87,7 +87,7 @@ func TestPoolTimeout(t *testing.T) {
 	defer p.Close()
 
 	start := time.Now()
-	_, err := p.CallTool(context.Background(), "fake", "sleep", []byte(`{"ms":5000}`))
+	_, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "sleep", Arguments: []byte(`{"ms":5000}`)})
 	if !errors.Is(err, ErrTimeout) {
 		t.Errorf("err = %v, want ErrTimeout", err)
 	}
@@ -98,7 +98,7 @@ func TestPoolTimeout(t *testing.T) {
 
 func TestPoolUnknownServer(t *testing.T) {
 	p := NewPool(nil, impl, discard)
-	if _, err := p.CallTool(context.Background(), "nope", "x", nil); !errors.Is(err, ErrUnknownServer) {
+	if _, err := p.CallTool(context.Background(), Call{Server: "nope", Tool: "x"}); !errors.Is(err, ErrUnknownServer) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -136,16 +136,65 @@ func TestPoolReconnectsAfterUpstreamRestart(t *testing.T) {
 
 	p := NewPool([]ServerConfig{{Name: "fake", URL: ts.URL}}, impl, discard)
 	defer p.Close()
-	if _, err := p.CallTool(context.Background(), "fake", "echo", []byte(`{"text":"a"}`)); err != nil {
+	if _, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "echo", Arguments: []byte(`{"text":"a"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	restarted := fakeupstream.Handler("")
 	handler.Store(&restarted)
-	res, err := p.CallTool(context.Background(), "fake", "echo", []byte(`{"text":"b"}`))
+	res, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "echo", Arguments: []byte(`{"text":"b"}`)})
 	if err != nil {
 		t.Fatalf("call after restart: %v", err)
 	}
 	if got := textOf(t, res); got != "b" {
 		t.Errorf("echo = %q", got)
+	}
+}
+
+func TestPoolDoesNotFollowRedirects(t *testing.T) {
+	var leaked atomic.Bool
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leaked.Store(true)
+		}
+		http.Error(w, "no", http.StatusNotFound)
+	}))
+	defer elsewhere.Close()
+	redirector := httptest.NewServer(http.RedirectHandler(elsewhere.URL+"/mcp", http.StatusTemporaryRedirect))
+	defer redirector.Close()
+
+	t.Setenv("TEST_FAKE_TOKEN_HEADER", "Bearer dummy-token")
+	p := NewPool([]ServerConfig{{
+		Name: "fake", URL: redirector.URL,
+		SecretHeaders: map[string]string{"Authorization": "TEST_FAKE_TOKEN_HEADER"},
+	}}, impl, discard)
+	defer p.Close()
+
+	if _, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "echo"}); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("err = %v, want ErrUnavailable", err)
+	}
+	if leaked.Load() {
+		t.Error("credentials were sent to the redirect target")
+	}
+}
+
+func TestSlowConnectDoesNotBlockShortCalls(t *testing.T) {
+	// The upstream accepts the connection but never answers, so connecting hangs.
+	hang := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-hang }))
+	defer ts.Close() // runs last: it waits for handlers, which close(hang) releases
+	defer close(hang)
+
+	p := NewPool([]ServerConfig{{Name: "fake", URL: ts.URL, Timeout: Duration(200 * time.Millisecond)}}, impl, discard)
+	defer p.Close()
+	go p.RefreshAll(context.Background()) // holds the connect gate for up to connectTimeout
+	time.Sleep(50 * time.Millisecond)
+
+	start := time.Now()
+	_, err := p.CallTool(context.Background(), Call{Server: "fake", Tool: "echo"})
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("err = %v, want ErrTimeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("call waited %v behind the slow connect", elapsed)
 	}
 }
