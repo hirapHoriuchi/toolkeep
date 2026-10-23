@@ -1,5 +1,13 @@
 # syntax=docker/dockerfile:1
 
+# The admin UI is plain static files, so it is built once on the host's platform.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS ui
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 # Build on the host's native platform and cross-compile, so multi-arch builds need no emulation.
 FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 WORKDIR /src
@@ -8,6 +16,7 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
+COPY --from=ui /src/internal/adminui/dist ./internal/adminui/dist
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \

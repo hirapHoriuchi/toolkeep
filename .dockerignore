@@ -6,3 +6,5 @@ deploy
 !README.md
 .env
 *.env
+web/node_modules
+internal/adminui/dist
