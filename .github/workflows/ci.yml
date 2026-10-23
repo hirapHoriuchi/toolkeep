@@ -21,6 +21,9 @@ jobs:
         run: |
           docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env up -d --build --wait
           curl --fail --max-time 5 http://localhost:8080/readyz
+      - name: End-to-end tests
+        run: |
+          docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm e2e
       - name: Tear down
         if: always()
         run: docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env down -v
