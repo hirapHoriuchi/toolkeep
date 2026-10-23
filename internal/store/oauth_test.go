@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func TestExpiredCodeIsRejected(t *testing.T) {
 
 func TestRefreshRotationAndReuseDetection(t *testing.T) {
 	s, u, c := oauthFixture(t)
-	g := store.Grant{FamilyID: "00000000-0000-0000-0000-000000000002", ClientID: c.ID, UserID: u.ID, Resource: "http://gw.test/mcp", Scope: "mcp"}
+	g := store.Grant{ID: "00000000-0000-0000-0000-000000000002", ClientID: c.ID, UserID: u.ID, Resource: "http://gw.test/mcp", Scope: "mcp"}
 	a1, r1 := secret.Hash("a1"), secret.Hash("r1")
 	if err := s.IssueTokens(ctx, g, a1, r1, time.Hour, time.Hour); err != nil {
 		t.Fatal(err)
@@ -72,7 +73,7 @@ func TestRefreshRotationAndReuseDetection(t *testing.T) {
 		t.Errorf("new access token: %v", err)
 	}
 
-	// Replaying r1 signals theft: every token of the family is revoked.
+	// Replaying r1 signals theft: the whole grant is revoked.
 	if _, err := s.RotateRefresh(ctx, r1, secret.Hash("a3"), secret.Hash("r3"), c.ID, time.Hour, time.Hour); !errors.Is(err, store.ErrTokenReused) {
 		t.Errorf("replay: %v", err)
 	}
@@ -88,7 +89,7 @@ func TestRefreshRotationAndReuseDetection(t *testing.T) {
 
 func TestRevokeToken(t *testing.T) {
 	s, u, c := oauthFixture(t)
-	g := store.Grant{FamilyID: "00000000-0000-0000-0000-000000000003", ClientID: c.ID, UserID: u.ID, Resource: "x"}
+	g := store.Grant{ID: "00000000-0000-0000-0000-000000000003", ClientID: c.ID, UserID: u.ID, Resource: "x"}
 	a, r := secret.Hash("a"), secret.Hash("r")
 	_ = s.IssueTokens(ctx, g, a, r, time.Hour, time.Hour)
 	if err := s.RevokeToken(ctx, r, "someone-else"); err != nil {
@@ -147,4 +148,34 @@ func TestProviders(t *testing.T) {
 	if err := s.DeleteProvider(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestReuseAndRotationRace replays a used refresh token while the current one rotates.
+// Whatever the interleaving, no token of the grant may survive the reuse detection.
+func TestReuseAndRotationRace(t *testing.T) {
+	for i := range 20 {
+		s, u, c := oauthFixture(t)
+		g := store.Grant{ID: newGrantID(i), ClientID: c.ID, UserID: u.ID, Resource: "x"}
+		r1, r2 := secret.Hash("r1"), secret.Hash("r2")
+		_ = s.IssueTokens(ctx, g, secret.Hash("a1"), r1, time.Hour, time.Hour)
+		if _, err := s.RotateRefresh(ctx, r1, secret.Hash("a2"), r2, c.ID, time.Hour, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = s.RotateRefresh(ctx, r2, secret.Hash("a3"), secret.Hash("r3"), c.ID, time.Hour, time.Hour)
+		}()
+		_, _ = s.RotateRefresh(ctx, r1, secret.Hash("x"), secret.Hash("y"), c.ID, time.Hour, time.Hour)
+		<-done
+		for _, h := range [][]byte{secret.Hash("a2"), secret.Hash("a3")} {
+			if _, err := s.LookupAccessToken(ctx, h); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("round %d: a token survived reuse detection", i)
+			}
+		}
+	}
+}
+
+func newGrantID(i int) string {
+	return fmt.Sprintf("00000000-0000-0000-0000-%012d", i+100)
 }

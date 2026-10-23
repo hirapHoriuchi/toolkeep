@@ -2,8 +2,10 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,33 +40,38 @@ func TestCreateRootConsumesSetupToken(t *testing.T) {
 	if err := s.SetSetupToken(ctx, secret.Hash(token)); err != nil {
 		t.Fatal(err)
 	}
-
+	if ok, _ := s.SetupTokenMatches(ctx, secret.Hash(token)); !ok {
+		t.Error("pending token does not match")
+	}
+	if ok, _ := s.SetupTokenMatches(ctx, secret.Hash("wrong")); ok {
+		t.Error("wrong token matches")
+	}
 	if _, err := s.CreateRoot(ctx, secret.Hash("wrong"), "root@example.com", "hash"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("wrong token: %v", err)
 	}
 
 	// Only one of many concurrent setups may win.
 	var wg sync.WaitGroup
-	var mu sync.Mutex
-	wins := 0
+	var wins atomic.Int32
 	for range 8 {
 		wg.Go(func() {
 			if _, err := s.CreateRoot(ctx, secret.Hash(token), "root@example.com", "hash"); err == nil {
-				mu.Lock()
-				wins++
-				mu.Unlock()
+				wins.Add(1)
 			}
 		})
 	}
 	wg.Wait()
-	if wins != 1 {
-		t.Errorf("%d setups succeeded, want 1", wins)
+	if wins.Load() != 1 {
+		t.Errorf("%d setups succeeded, want 1", wins.Load())
 	}
 	if ok, _ := s.RootExists(ctx); !ok {
 		t.Error("root missing")
 	}
 	if _, err := s.CreateRoot(ctx, secret.Hash(token), "other@example.com", "hash"); !errors.Is(err, store.ErrSetupDone) {
 		t.Errorf("second setup: %v", err)
+	}
+	if ok, _ := s.SetupTokenMatches(ctx, secret.Hash(token)); ok {
+		t.Error("token still matches after setup")
 	}
 }
 
@@ -81,26 +88,38 @@ func newRoot(t *testing.T, s *store.Store) store.User {
 	return u
 }
 
-func TestRootLockout(t *testing.T) {
+var testLockout = store.Lockout{Max: 3, For: time.Hour}
+
+func TestLockoutsAreIndependent(t *testing.T) {
 	s := testdb.New(t)
 	root := newRoot(t, s)
 	for range 3 {
-		if err := s.RecordRootLogin(ctx, root.ID, false, 3, time.Hour); err != nil {
+		if err := s.RecordMFAFailure(ctx, root.ID, testLockout); err != nil {
 			t.Fatal(err)
 		}
 	}
-	c, err := s.RootCredential(ctx, root.ID)
-	if err != nil {
+	c, _ := s.RootCredential(ctx, root.ID)
+	if c.MFALockedUntil == nil || time.Until(*c.MFALockedUntil) < 50*time.Minute || c.LockedUntil != nil {
+		t.Fatalf("after 3 code failures: %+v", c)
+	}
+	// A correct password must not lift the second-factor lockout.
+	if err := s.ResetPasswordFailures(ctx, root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if c.LockedUntil == nil || time.Until(*c.LockedUntil) < 50*time.Minute {
-		t.Errorf("not locked after 3 failures: %+v", c)
+	if c, _ := s.RootCredential(ctx, root.ID); c.MFALockedUntil == nil {
+		t.Error("password success cleared the second-factor lockout")
 	}
-	if err := s.RecordRootLogin(ctx, root.ID, true, 3, time.Hour); err != nil {
+	for range 3 {
+		_ = s.RecordPasswordFailure(ctx, root.ID, testLockout)
+	}
+	if c, _ := s.RootCredential(ctx, root.ID); c.LockedUntil == nil {
+		t.Error("password lockout not applied")
+	}
+	if err := s.ResetAllFailures(ctx, root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := s.RootCredential(ctx, root.ID); c.LockedUntil != nil || c.FailedAttempts != 0 {
-		t.Errorf("success did not reset lockout: %+v", c)
+	if c, _ := s.RootCredential(ctx, root.ID); c.LockedUntil != nil || c.MFALockedUntil != nil {
+		t.Errorf("full sign-in did not clear lockouts: %+v", c)
 	}
 }
 
@@ -108,7 +127,7 @@ func TestDisableUserEndsAccess(t *testing.T) {
 	s := testdb.New(t)
 	u, _ := s.CreateUser(ctx, "bob@example.com", "")
 	session := secret.Hash("session")
-	if err := s.CreateSession(ctx, session, u.ID, false, time.Hour); err != nil {
+	if err := s.CreateSession(ctx, session, u.ID, store.SessionAuthenticated, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	client := store.OAuthClient{ID: "client-1", Kind: store.ClientDCR, RedirectURIs: []string{"http://127.0.0.1/cb"}, Metadata: []byte(`{}`)}
@@ -116,7 +135,7 @@ func TestDisableUserEndsAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	access := secret.Hash("access")
-	g := store.Grant{FamilyID: "00000000-0000-0000-0000-000000000001", ClientID: client.ID, UserID: u.ID, Resource: "http://gw.test/mcp"}
+	g := store.Grant{ID: "00000000-0000-0000-0000-000000000001", ClientID: client.ID, UserID: u.ID, Resource: "http://gw.test/mcp"}
 	if err := s.IssueTokens(ctx, g, access, secret.Hash("refresh"), time.Hour, time.Hour); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +149,7 @@ func TestDisableUserEndsAccess(t *testing.T) {
 	if _, err := s.LookupAccessToken(ctx, access); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("token survived disable: %v", err)
 	}
-	// Re-enabling does not resurrect revoked tokens.
+	// Re-enabling does not resurrect revoked grants.
 	if err := s.SetUserDisabled(ctx, u.ID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +170,7 @@ func TestCompleteMFARotatesSession(t *testing.T) {
 	s := testdb.New(t)
 	root := newRoot(t, s)
 	pending, full := secret.Hash("pending"), secret.Hash("full")
-	if err := s.CreateSession(ctx, pending, root.ID, true, time.Hour); err != nil {
+	if err := s.CreateSession(ctx, pending, root.ID, store.SessionPendingMFA, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CompleteMFA(ctx, pending, full, time.Hour); err != nil {
@@ -160,11 +179,49 @@ func TestCompleteMFARotatesSession(t *testing.T) {
 	if _, err := s.Session(ctx, pending); !errors.Is(err, store.ErrNotFound) {
 		t.Error("pending session token still valid")
 	}
-	if sess, err := s.Session(ctx, full); err != nil || sess.MFAPending {
+	sess, err := s.Session(ctx, full)
+	if err != nil || sess.State != store.SessionAuthenticated || sess.MFAVerifiedAt == nil {
 		t.Errorf("full session = %+v, %v", sess, err)
 	}
 	if err := s.CompleteMFA(ctx, full, secret.Hash("again"), time.Hour); !errors.Is(err, store.ErrNotFound) {
-		t.Error("a completed session must not be completable again")
+		t.Error("an authenticated session must not be completable again")
+	}
+}
+
+func TestCompleteEnrollmentEndsOtherEnrollmentSessions(t *testing.T) {
+	s := testdb.New(t)
+	root := newRoot(t, s)
+	mine, other, done := secret.Hash("mine"), secret.Hash("other"), secret.Hash("done")
+	_ = s.CreateSession(ctx, mine, root.ID, store.SessionEnrollment, time.Hour)
+	_ = s.CreateSession(ctx, other, root.ID, store.SessionEnrollment, time.Hour)
+	if err := s.CompleteEnrollment(ctx, mine, done, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Session(ctx, other); !errors.Is(err, store.ErrNotFound) {
+		t.Error("an enrollment session obtained with the password alone survived")
+	}
+	if sess, err := s.Session(ctx, done); err != nil || sess.State != store.SessionAuthenticated {
+		t.Errorf("upgraded session = %+v, %v", sess, err)
+	}
+}
+
+func TestCeremoniesAreSingleUseAndSessionBound(t *testing.T) {
+	s := testdb.New(t)
+	id, sess := secret.Hash("ceremony"), secret.Hash("session")
+	if err := s.SaveCeremony(ctx, id, sess, "webauthn_login", []byte(`{"x":1}`), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConsumeCeremony(ctx, id, secret.Hash("another session"), "webauthn_login"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("ceremony consumed from another session")
+	}
+	if _, err := s.ConsumeCeremony(ctx, id, sess, "webauthn_register"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("ceremony consumed for another purpose")
+	}
+	if data, err := s.ConsumeCeremony(ctx, id, sess, "webauthn_login"); err != nil || string(data) != `{"x": 1}` {
+		t.Errorf("consume = %s, %v", data, err)
+	}
+	if _, err := s.ConsumeCeremony(ctx, id, sess, "webauthn_login"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("ceremony consumed twice")
 	}
 }
 
@@ -205,7 +262,7 @@ func TestFactors(t *testing.T) {
 	if _, err := s.AddFactor(ctx, root.ID, store.FactorEmailOTP, "again", nil, nil); !errors.Is(err, store.ErrConflict) {
 		t.Errorf("second e-mail factor: %v", err)
 	}
-	totp, err := s.AddFactor(ctx, root.ID, store.FactorTOTP, "app", func(id string) []byte { return []byte("sealed:" + id) }, nil)
+	totp, err := s.AddFactor(ctx, root.ID, store.FactorTOTP, "app", func(id string) []byte { return []byte("sealed:" + id) }, json.RawMessage(`{"last_counter":0}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,5 +274,82 @@ func TestFactors(t *testing.T) {
 	}
 	if err := s.DeleteFactor(ctx, root.ID, totp.ID); !errors.Is(err, store.ErrLastFactor) {
 		t.Errorf("deleting last factor: %v", err)
+	}
+}
+
+func TestAdvanceTOTPAcceptsEachStepOnce(t *testing.T) {
+	s := testdb.New(t)
+	root := newRoot(t, s)
+	f, err := s.AddFactor(ctx, root.ID, store.FactorTOTP, "app", nil, json.RawMessage(`{"last_counter":100}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.AdvanceTOTP(ctx, f.ID, 100, json.RawMessage(`{"last_counter":100}`)); ok {
+		t.Error("an already used step was accepted")
+	}
+	var wg sync.WaitGroup
+	var wins atomic.Int32
+	for range 8 {
+		wg.Go(func() {
+			if ok, err := s.AdvanceTOTP(ctx, f.ID, 101, json.RawMessage(`{"last_counter":101}`)); err == nil && ok {
+				wins.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if wins.Load() != 1 {
+		t.Errorf("step 101 accepted %d times, want once", wins.Load())
+	}
+}
+
+func TestIdentityLinking(t *testing.T) {
+	s := testdb.New(t)
+	u, _ := s.CreateUser(ctx, "dora@example.com", "")
+	other, _ := s.CreateUser(ctx, "eve@example.com", "")
+	const iss = "https://idp.test"
+	if err := s.LinkIdentity(ctx, u.ID, iss, "sub-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkIdentity(ctx, u.ID, iss, "sub-1"); err != nil {
+		t.Errorf("relinking the same account: %v", err)
+	}
+	if err := s.LinkIdentity(ctx, u.ID, iss, "sub-2"); !errors.Is(err, store.ErrIdentityMismatch) {
+		t.Errorf("a second account for the same user: %v", err)
+	}
+	if err := s.LinkIdentity(ctx, other.ID, iss, "sub-1"); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("one account for two users: %v", err)
+	}
+	if got, err := s.UserByIdentity(ctx, iss, "sub-1"); err != nil || got.ID != u.ID {
+		t.Errorf("UserByIdentity = %+v, %v", got, err)
+	}
+	if err := s.UnlinkIdentities(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserByIdentity(ctx, iss, "sub-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("identity survived unlink")
+	}
+}
+
+func TestResetRoot(t *testing.T) {
+	s := testdb.New(t)
+	root := newRoot(t, s)
+	_, _ = s.AddFactor(ctx, root.ID, store.FactorEmailOTP, "mail", nil, nil)
+	sess := secret.Hash("s")
+	_ = s.CreateSession(ctx, sess, root.ID, store.SessionAuthenticated, time.Hour)
+	for range 3 {
+		_ = s.RecordMFAFailure(ctx, root.ID, testLockout)
+	}
+	if _, err := s.ResetRoot(ctx, "new-hash", true); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := s.RootCredential(ctx, root.ID)
+	if c.PasswordHash != "new-hash" || c.MFALockedUntil != nil {
+		t.Errorf("credential after reset: %+v", c)
+	}
+	if _, err := s.Session(ctx, sess); !errors.Is(err, store.ErrNotFound) {
+		t.Error("session survived reset")
+	}
+	if f, _ := s.Factors(ctx, root.ID); len(f) != 0 {
+		t.Errorf("factors survived reset: %d", len(f))
 	}
 }
