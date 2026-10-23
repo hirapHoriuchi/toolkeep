@@ -24,16 +24,25 @@ import (
 	"drawbridge/internal/ui"
 )
 
-// Session lifetimes.
+// Session lifetimes and limits.
 const (
 	sessionTTL      = 12 * time.Hour
 	pendingTTL      = 10 * time.Minute // between root password and second factor
+	enrollmentTTL   = time.Hour        // root registering its first second factor
 	flowCookieTTL   = 10 * time.Minute // SSO and WebAuthn ceremonies
 	emailCodeTTL    = 10 * time.Minute
 	maxCodeAttempts = 5
-	// Root lockout: after rootMaxFailures wrong passwords or codes, wait rootLockFor.
-	rootMaxFailures = 5
-	rootLockFor     = 15 * time.Minute
+	// reauthWindow is how recently root must have passed a second factor to add or
+	// remove one.
+	reauthWindow = 10 * time.Minute
+	// maxPasswordHashing bounds concurrent Argon2id work from unauthenticated requests.
+	maxPasswordHashing = 4
+)
+
+// Root lockouts, counted separately for the password and the second factor.
+var (
+	passwordLockout = store.Lockout{Max: 5, For: 15 * time.Minute}
+	mfaLockout      = store.Lockout{Max: 5, For: 15 * time.Minute}
 )
 
 const (
@@ -57,8 +66,9 @@ type Options struct {
 // Service serves the sign-in and account pages.
 type Service struct {
 	opts     Options
-	secure   bool // cookies get the Secure flag when the public URL is HTTPS
-	webauthn *webauthn.WebAuthn
+	secure   bool               // cookies get the Secure flag when the public URL is HTTPS
+	webauthn *webauthn.WebAuthn // nil when security keys cannot work on the public URL
+	hashing  chan struct{}      // semaphore for password hashing
 
 	oidcMu    sync.Mutex
 	oidcCache map[string]*oidcClient // provider ID -> discovered configuration
@@ -66,29 +76,28 @@ type Service struct {
 
 // New creates the Service.
 func New(opts Options) (*Service, error) {
-	// Browsers allow security keys only on a host name served over HTTPS (or localhost).
-	var wa *webauthn.WebAuthn
-	host := opts.PublicURL.Hostname()
-	if _, err := netip.ParseAddr(host); err != nil && (opts.PublicURL.Scheme == "https" || host == "localhost") {
-		origin := opts.PublicURL.Scheme + "://" + opts.PublicURL.Host
-		var err error
-		wa, err = webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Drawbridge", RPOrigins: []string{origin}})
-		if err != nil {
-			return nil, fmt.Errorf("webauthn: %w", err)
-		}
-	} else {
-		opts.Logger.Warn("security keys (FIDO2) are unavailable: the public URL must use HTTPS and a host name, not an IP address")
-	}
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = http.DefaultClient
 	}
 	if opts.Mailer == nil {
 		opts.Mailer = notify.Disabled{}
 	}
+	// Browsers allow security keys only on a host name served over HTTPS (or localhost).
+	var wa *webauthn.WebAuthn
+	host := opts.PublicURL.Hostname()
+	if _, err := netip.ParseAddr(host); err != nil && (opts.PublicURL.Scheme == "https" || host == "localhost") {
+		origin := opts.PublicURL.Scheme + "://" + opts.PublicURL.Host
+		if wa, err = webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Drawbridge", RPOrigins: []string{origin}}); err != nil {
+			return nil, fmt.Errorf("webauthn: %w", err)
+		}
+	} else {
+		opts.Logger.Warn("security keys (FIDO2) are unavailable: the public URL must use HTTPS and a host name, not an IP address")
+	}
 	return &Service{
 		opts:      opts,
 		secure:    opts.PublicURL.Scheme == "https",
 		webauthn:  wa,
+		hashing:   make(chan struct{}, maxPasswordHashing),
 		oidcCache: map[string]*oidcClient{},
 	}, nil
 }
@@ -101,14 +110,18 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("GET /login/root", s.rootPage)
 	mux.HandleFunc("POST /login/root", s.rootSubmit)
-	mux.HandleFunc("GET /login/mfa", s.mfaPage)
-	mux.HandleFunc("POST /login/mfa/email", s.mfaSendEmail)
-	mux.HandleFunc("POST /login/mfa/verify", s.mfaVerify)
-	mux.HandleFunc("POST /login/mfa/webauthn/begin", s.mfaWebAuthnBegin)
-	mux.HandleFunc("POST /login/mfa/webauthn/finish", s.mfaWebAuthnFinish)
 	mux.HandleFunc("POST /login/sso/{id}", s.ssoStart)
 	mux.HandleFunc("GET /login/sso/callback", s.ssoCallback)
 	mux.HandleFunc("POST /logout", s.logout)
+	// The second-factor check serves two purposes: finishing root sign-in, and
+	// re-confirming before root changes its second factors.
+	for _, m := range []mfaMode{signInMode, reauthMode} {
+		mux.HandleFunc("GET "+m.base, s.mfaPage(m))
+		mux.HandleFunc("POST "+m.base+"/email", s.mfaSendEmail(m))
+		mux.HandleFunc("POST "+m.base+"/verify", s.mfaVerify(m))
+		mux.HandleFunc("POST "+m.base+"/webauthn/begin", s.mfaWebAuthnBegin(m))
+		mux.HandleFunc("POST "+m.base+"/webauthn/finish", s.mfaWebAuthnFinish(m))
+	}
 	mux.HandleFunc("GET /account", s.accountPage)
 	mux.HandleFunc("POST /account/factors/email", s.enrollEmailStart)
 	mux.HandleFunc("POST /account/factors/email/confirm", s.enrollEmailConfirm)
@@ -128,7 +141,12 @@ func (s *Service) home(w http.ResponseWriter, r *http.Request) {
 type Signed struct {
 	User    store.User
 	Token   string
-	Pending bool // root passed the password but not the second factor yet
+	Session store.WebSession
+}
+
+// recentlyVerified reports whether the session passed a second factor within reauthWindow.
+func (c Signed) recentlyVerified() bool {
+	return c.Session.MFAVerifiedAt != nil && time.Since(*c.Session.MFAVerifiedAt) < reauthWindow
 }
 
 // Current returns the browser's session, if any.
@@ -145,42 +163,52 @@ func (s *Service) Current(r *http.Request) (Signed, bool) {
 	if err != nil || !u.Active() {
 		return Signed{}, false
 	}
-	return Signed{User: u, Token: c.Value, Pending: sess.MFAPending}, true
+	return Signed{User: u, Token: c.Value, Session: sess}, true
 }
 
-// RequireUser returns the fully signed-in user, or redirects to sign-in and returns false.
-// Root without any second factor may only reach the account page to register one.
+// RequireUser returns the fully signed-in user, or redirects and returns false. An
+// enrollment session (root without a second factor) is sent to the account page.
 func (s *Service) RequireUser(w http.ResponseWriter, r *http.Request) (store.User, bool) {
 	cur, ok := s.Current(r)
 	if !ok {
 		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 		return store.User{}, false
 	}
-	if cur.Pending {
-		http.Redirect(w, r, "/login/mfa", http.StatusSeeOther)
-		return store.User{}, false
+	switch cur.Session.State {
+	case store.SessionAuthenticated:
+		return cur.User, true
+	case store.SessionPendingMFA:
+		http.Redirect(w, r, signInMode.base, http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, "/account", http.StatusSeeOther)
 	}
-	if cur.User.IsRoot && r.URL.Path != "/account" && !strings.HasPrefix(r.URL.Path, "/account/factors") {
-		factors, err := s.opts.Store.Factors(r.Context(), cur.User.ID)
-		if err != nil {
-			s.fail(w, r, err)
-			return store.User{}, false
-		}
-		if len(factors) == 0 {
-			http.Redirect(w, r, "/account", http.StatusSeeOther)
-			return store.User{}, false
-		}
-	}
-	return cur.User, true
+	return store.User{}, false
 }
 
-func (s *Service) startSession(w http.ResponseWriter, r *http.Request, userID string, pending bool) error {
+// signedIn returns an authenticated or enrollment session, for the account pages.
+func (s *Service) signedIn(w http.ResponseWriter, r *http.Request) (Signed, bool) {
+	cur, ok := s.Current(r)
+	if !ok {
+		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+		return Signed{}, false
+	}
+	if cur.Session.State == store.SessionPendingMFA {
+		http.Redirect(w, r, signInMode.base, http.StatusSeeOther)
+		return Signed{}, false
+	}
+	return cur, true
+}
+
+func (s *Service) startSession(w http.ResponseWriter, r *http.Request, userID, state string) error {
 	token := secret.NewToken()
 	ttl := sessionTTL
-	if pending {
+	switch state {
+	case store.SessionPendingMFA:
 		ttl = pendingTTL
+	case store.SessionEnrollment:
+		ttl = enrollmentTTL
 	}
-	if err := s.opts.Store.CreateSession(r.Context(), secret.Hash(token), userID, pending, ttl); err != nil {
+	if err := s.opts.Store.CreateSession(r.Context(), secret.Hash(token), userID, state, ttl); err != nil {
 		return err
 	}
 	s.setCookie(w, sessionCookie, token, ttl)
@@ -206,8 +234,8 @@ func (s *Service) clearCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
 }
 
-// sealed cookies carry short-lived ceremony state (SSO, WebAuthn) encrypted with the
-// gateway key, so any replica can finish a ceremony another one started.
+// sealed cookies carry short-lived SSO state encrypted with the gateway key, so any
+// replica can finish a sign-in another one started.
 type sealedEnvelope struct {
 	Exp  int64           `json:"exp"`
 	Data json.RawMessage `json:"data"`
@@ -246,12 +274,34 @@ func (s *Service) takeSealed(w http.ResponseWriter, r *http.Request, name string
 	return json.Unmarshal(env.Data, v)
 }
 
-// safeNext keeps post-login redirects on this site.
+// safeNext keeps post-login redirects on this site. Browsers strip tabs and newlines
+// from URLs, so "/\t/evil.example" would become "//evil.example"; such characters and
+// backslashes are rejected outright, and the result must have no scheme or host.
 func safeNext(next string) string {
-	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
-		return "/account"
+	const fallback = "/account"
+	if !strings.HasPrefix(next, "/") || strings.ContainsRune(next, '\\') {
+		return fallback
+	}
+	for _, r := range next {
+		if r < 0x20 || r == 0x7f {
+			return fallback
+		}
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || strings.HasPrefix(next, "//") {
+		return fallback
 	}
 	return next
+}
+
+// tryHash reserves a slot for Argon2id work, or reports that the server is busy.
+func (s *Service) tryHash() (release func(), ok bool) {
+	select {
+	case s.hashing <- struct{}{}:
+		return func() { <-s.hashing }, true
+	default:
+		return nil, false
+	}
 }
 
 func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {

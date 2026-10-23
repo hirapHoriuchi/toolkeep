@@ -1,18 +1,21 @@
 {{define "content"}}
 {{if .Data.Sent}}<p class="muted">{{t .Lang "mfa.sent"}}</p>{{end}}
 {{if or .Data.HasTOTP .Data.Sent}}
-<form method="post" action="/login/mfa/verify">
+<form method="post" action="{{.Data.Base}}/verify">
+<input type="hidden" name="next" value="{{.Data.Next}}">
 <label for="code">{{if .Data.HasTOTP}}{{t .Lang "mfa.totp"}}{{else}}{{t .Lang "field.code"}}{{end}}</label>
 <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
 <button type="submit">{{t .Lang "mfa.verify"}}</button>
 </form>
 {{end}}
 {{if .Data.HasKey}}
-<button type="button" class="secondary" id="webauthn-login" data-begin="/login/mfa/webauthn/begin" data-finish="/login/mfa/webauthn/finish">{{t .Lang "mfa.key"}}</button>
+<button type="button" class="secondary" id="webauthn-login" data-begin="{{.Data.Base}}/webauthn/begin" data-finish="{{.Data.Base}}/webauthn/finish?next={{.Data.Next}}">{{t .Lang "mfa.key"}}</button>
+<p class="error" id="webauthn-error" role="alert" hidden>{{t .Lang "err.key"}}</p>
 <script src="/static/webauthn.js"></script>
 {{end}}
 {{if .Data.HasEmail}}
-<form method="post" action="/login/mfa/email">
+<form method="post" action="{{.Data.Base}}/email">
+<input type="hidden" name="next" value="{{.Data.Next}}">
 <button type="submit" class="secondary">{{t .Lang "mfa.email"}}</button>
 </form>
 {{end}}

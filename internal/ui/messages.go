@@ -74,6 +74,8 @@ var messages = map[string]map[string]string{
 		"err.exists":       "That second factor is already registered.",
 		"err.key":          "The security key could not be verified.",
 		"err.notfound":     "Not found.",
+		"err.nokeys":       "Security keys need the gateway to be served over HTTPS with a host name.",
+		"err.busy":         "The server is busy. Try again in a moment.",
 	},
 	"ja": {
 		"error.title":      "エラーが発生しました",
@@ -146,5 +148,7 @@ var messages = map[string]map[string]string{
 		"err.exists":       "その 2 段階認証はすでに登録されています。",
 		"err.key":          "セキュリティキーを確認できませんでした。",
 		"err.notfound":     "見つかりません。",
+		"err.nokeys":       "セキュリティキーを使うには、ゲートウェイを HTTPS とホスト名で公開する必要があります。",
+		"err.busy":         "サーバーが混み合っています。しばらくしてからお試しください。",
 	},
 }

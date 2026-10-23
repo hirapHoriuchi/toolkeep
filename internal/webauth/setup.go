@@ -45,8 +45,17 @@ func (s *Service) setupPage(w http.ResponseWriter, r *http.Request) {
 func (s *Service) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	email := strings.TrimSpace(r.PostFormValue("email"))
 	password := r.PostFormValue("password")
+	tokenHash := secret.Hash(r.PostFormValue("token"))
 	again := func(status int, key string) {
 		s.opts.UI.Render(w, r, status, "setup", ui.Page{Title: "setup.title", Error: key, Data: setupData{Email: email}})
+	}
+	// Check the token before any expensive hashing, so the page cannot be used to burn CPU.
+	if ok, err := s.opts.Store.SetupTokenMatches(r.Context(), tokenHash); err != nil {
+		s.fail(w, r, err)
+		return
+	} else if !ok {
+		again(http.StatusForbidden, "err.token")
+		return
 	}
 	if _, err := mail.ParseAddress(email); err != nil {
 		again(http.StatusBadRequest, "err.email")
@@ -56,7 +65,13 @@ func (s *Service) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		again(http.StatusBadRequest, "err.mismatch")
 		return
 	}
+	release, ok := s.tryHash()
+	if !ok {
+		again(http.StatusTooManyRequests, "err.busy")
+		return
+	}
 	hash, err := secret.HashPassword(password)
+	release()
 	if errors.Is(err, secret.ErrWeakPassword) {
 		again(http.StatusBadRequest, "err.weak")
 		return
@@ -65,7 +80,7 @@ func (s *Service) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	root, err := s.opts.Store.CreateRoot(r.Context(), secret.Hash(r.PostFormValue("token")), email, hash)
+	root, err := s.opts.Store.CreateRoot(r.Context(), tokenHash, email, hash)
 	switch {
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrSetupDone):
 		again(http.StatusForbidden, "err.token")
@@ -75,8 +90,8 @@ func (s *Service) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("root user created", "email", root.Email)
-	// Sign root in straight away; the account page then insists on a second factor.
-	if err := s.startSession(w, r, root.ID, false); err != nil {
+	// The new session may only register a second factor until one exists.
+	if err := s.startSession(w, r, root.ID, store.SessionEnrollment); err != nil {
 		s.fail(w, r, err)
 		return
 	}

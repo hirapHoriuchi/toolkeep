@@ -4,7 +4,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -25,8 +24,6 @@ func constantEqual(a, b string) bool { return subtle.ConstantTimeCompare([]byte(
 
 // secretHash binds an e-mail code to its user before hashing.
 func secretHash(userID, code string) []byte { return secret.Hash(userID + ":" + code) }
-
-func urlPathEscape(s string) string { return url.PathEscape(s) }
 
 // clampLabel trims a user-supplied factor name to a sane length.
 func clampLabel(label, fallback string) string {
