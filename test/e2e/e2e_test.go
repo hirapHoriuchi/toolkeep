@@ -206,6 +206,25 @@ func TestPoliciesLimitTools(t *testing.T) {
 	}
 }
 
+// Agent Skills are served as skill:// resources to those whose policies allow them;
+// the limited user gets the dummy skill through the echo-only tool set.
+func TestSkillsFollowPolicies(t *testing.T) {
+	cs, err := connectAs(t, limitedUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cs.InitializeResult().Capabilities.Extensions["io.modelcontextprotocol/skills"]; !ok {
+		t.Fatalf("skills extension not declared: %+v", cs.InitializeResult().Capabilities)
+	}
+	res, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "skill://echo-guide/SKILL.md"})
+	if err != nil || len(res.Contents) != 1 || !strings.Contains(res.Contents[0].Text, "name: echo-guide") {
+		t.Fatalf("read skill: %v %+v", err, res)
+	}
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "skill://echo-guide/../../etc/passwd"}); err == nil {
+		t.Error("read outside the skill")
+	}
+}
+
 var connectLink = regexp.MustCompile(`open (\S+/connections/\S+/connect)`)
 
 // whoami calls server's whoami tool, or its connect placeholder while no one has
