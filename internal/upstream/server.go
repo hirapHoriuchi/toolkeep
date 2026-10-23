@@ -22,8 +22,6 @@ const (
 	cleanupTimeout = 5 * time.Second
 	// userConnIdle closes a user's session with an upstream after this much inactivity.
 	userConnIdle = 30 * time.Minute
-	// listers bounds how many connected users are tried to list a per-user server's tools.
-	listers = 3
 )
 
 // ConnectTool is the tool offered for a per-user server until its tools are known. Calling
@@ -37,7 +35,6 @@ var (
 	ErrUnknownServer = errors.New("unknown upstream server")
 	// ErrNotConnected means the user has no usable credential for the server.
 	ErrNotConnected = errors.New("not connected")
-	errNoLister     = errors.New("no connected user can list this server's tools")
 )
 
 // NeedsConnection is returned when the user must connect their account first.
@@ -45,26 +42,31 @@ type NeedsConnection struct{ Server string }
 
 func (e *NeedsConnection) Error() string { return "connect your account for " + e.Server + " first" }
 
+// Credential is the headers that authenticate one request, and the revision of the
+// stored credential they came from.
+type Credential struct {
+	Header   http.Header
+	Revision int64
+}
+
 // Credentials supplies credentials that are not fixed in the configuration.
 type Credentials interface {
-	// Header returns headers authenticating identity to server ("" for shared
-	// credentials such as OAuth client credentials). It returns an error wrapping
-	// ErrNotConnected when the user has not connected.
-	Header(ctx context.Context, identity, server string) (http.Header, error)
-	// Listers returns users whose credentials can list the server's tools.
-	Listers(ctx context.Context, server string, limit int) ([]string, error)
-	// Rejected reports that the upstream refused identity's credential (HTTP 401).
-	Rejected(ctx context.Context, identity, server string)
+	// Header returns the credential of identity for server ("" for shared credentials
+	// such as OAuth client credentials). It returns an error wrapping ErrNotConnected
+	// when the user has not connected.
+	Header(ctx context.Context, identity, server string) (Credential, error)
+	// Rejected reports that the upstream refused identity's credential (HTTP 401). The
+	// revision ensures a late rejection of an old credential cannot remove a newer one.
+	Rejected(ctx context.Context, identity, server string, revision int64)
 }
 
 // noCredentials is used when nothing needs dynamic credentials.
 type noCredentials struct{}
 
-func (noCredentials) Header(context.Context, string, string) (http.Header, error) {
-	return nil, ErrNotConnected
+func (noCredentials) Header(context.Context, string, string) (Credential, error) {
+	return Credential{}, ErrNotConnected
 }
-func (noCredentials) Listers(context.Context, string, int) ([]string, error) { return nil, nil }
-func (noCredentials) Rejected(context.Context, string, string)               {}
+func (noCredentials) Rejected(context.Context, string, string, int64) {}
 
 // Server is one upstream MCP server.
 type Server struct {
@@ -97,9 +99,9 @@ func newServer(cfg ServerConfig, impl *mcp.Implementation, base http.RoundTrippe
 	})
 	if !cfg.PerUser() {
 		identity := ""
-		var dynamic func(context.Context) (http.Header, error)
+		var dynamic func(context.Context) (Credential, error)
 		if cfg.Auth.Type == AuthOAuthClient {
-			dynamic = func(ctx context.Context) (http.Header, error) { return creds.Header(ctx, identity, cfg.Name) }
+			dynamic = func(ctx context.Context) (Credential, error) { return creds.Header(ctx, identity, cfg.Name) }
 		}
 		s.shared = s.newConn(identity, dynamic)
 	}
@@ -108,10 +110,10 @@ func newServer(cfg ServerConfig, impl *mcp.Implementation, base http.RoundTrippe
 
 // newConn creates a session holder whose requests carry the fixed headers plus, when
 // dynamic is set, headers fetched for every request (so refreshed tokens apply at once).
-func (s *Server) newConn(identity string, dynamic func(context.Context) (http.Header, error)) *conn {
+func (s *Server) newConn(identity string, dynamic func(context.Context) (Credential, error)) *conn {
 	t := &headerTransport{base: s.base, header: s.cfg.header(), dynamic: dynamic}
 	if dynamic != nil {
-		t.onUnauthorized = func(ctx context.Context) { s.creds.Rejected(ctx, identity, s.cfg.Name) }
+		t.onUnauthorized = func(ctx context.Context, revision int64) { s.creds.Rejected(ctx, identity, s.cfg.Name, revision) }
 	}
 	return newConn(s.cfg.URL, s.client, &http.Client{
 		Transport: t,
@@ -130,7 +132,7 @@ func (s *Server) connFor(identity string) *conn {
 	defer s.mu.Unlock()
 	uc, ok := s.users[identity]
 	if !ok {
-		uc = &userConn{conn: s.newConn(identity, func(ctx context.Context) (http.Header, error) {
+		uc = &userConn{conn: s.newConn(identity, func(ctx context.Context) (Credential, error) {
 			return s.creds.Header(ctx, identity, s.cfg.Name)
 		})}
 		s.users[identity] = uc
@@ -166,25 +168,28 @@ func (s *Server) requestRefresh() {
 	}
 }
 
-// ListTools fetches every page of the upstream's tool list. Per-user servers are listed
-// with the credential of a recently connected user. Listing is read-only, so it is
-// retried once on a fresh session if the old one was lost.
-func (s *Server) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
-	if !s.cfg.PerUser() {
-		return s.listWith(ctx, s.shared)
-	}
-	ids, err := s.creds.Listers(ctx, s.cfg.Name, listers)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		tools, err := s.listWith(ctx, s.connFor(id))
-		if err == nil {
-			return tools, nil
+// ListTools fetches every page of the tool list as identity sees it. For per-user servers
+// each user's list is fetched with their own credential and shown only to them, since
+// it may name their private resources. Listing is read-only, so it is retried once on a
+// fresh session if the old one was lost.
+func (s *Server) ListTools(ctx context.Context, identity string) ([]*mcp.Tool, error) {
+	if s.cfg.PerUser() {
+		if _, err := s.creds.Header(ctx, identity, s.cfg.Name); err != nil {
+			return nil, err
 		}
-		s.logger.Warn("listing tools with a user's credential failed", "err", err)
 	}
-	return nil, errNoLister
+	return s.listWith(ctx, s.connFor(identity))
+}
+
+// activeIdentities lists users with an open session, whose tool lists are kept fresh.
+func (s *Server) activeIdentities() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := make([]string, 0, len(s.users))
+	for id := range s.users {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 func (s *Server) listWith(ctx context.Context, c *conn) ([]*mcp.Tool, error) {
@@ -378,9 +383,9 @@ type headerTransport struct {
 	base   http.RoundTripper
 	header http.Header
 	// dynamic, if set, supplies credentials per request.
-	dynamic func(context.Context) (http.Header, error)
+	dynamic func(context.Context) (Credential, error)
 	// onUnauthorized runs when the upstream answers 401 to a dynamic credential.
-	onUnauthorized func(context.Context)
+	onUnauthorized func(ctx context.Context, revision int64)
 }
 
 func (t *headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -392,15 +397,17 @@ func (t *headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	for k, v := range t.header {
 		r.Header[k] = v
 	}
+	var revision int64
 	if t.dynamic != nil {
-		h, err := t.dynamic(ctx)
+		c, err := t.dynamic(ctx)
 		if err != nil {
 			cancel()
 			return nil, err
 		}
-		for k, v := range h {
+		for k, v := range c.Header {
 			r.Header[k] = v
 		}
+		revision = c.Revision
 	}
 	resp, err := t.base.RoundTrip(r)
 	if err != nil {
@@ -408,7 +415,7 @@ func (t *headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized && t.onUnauthorized != nil {
-		t.onUnauthorized(ctx)
+		t.onUnauthorized(ctx, revision)
 	}
 	resp.Body = cancelOnClose{resp.Body, cancel}
 	return resp, nil
