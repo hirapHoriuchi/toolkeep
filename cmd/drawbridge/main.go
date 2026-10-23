@@ -11,10 +11,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"drawbridge/internal/cache"
 	"drawbridge/internal/config"
+	"drawbridge/internal/mcpproxy"
 	"drawbridge/internal/server"
 	"drawbridge/internal/store"
+	"drawbridge/internal/upstream"
 )
 
 const usage = `usage: drawbridge <command>
@@ -84,10 +88,33 @@ func runServe(ctx context.Context) error {
 	}
 	defer kv.Close()
 
+	var upstreams []upstream.ServerConfig
+	if cfg.UpstreamsFile != "" {
+		if upstreams, err = upstream.LoadFile(cfg.UpstreamsFile); err != nil {
+			return err
+		}
+	}
+	impl := &mcp.Implementation{Name: "drawbridge", Version: version}
+	pool := upstream.NewPool(upstreams, impl, logger)
+	defer pool.Close()
+
+	gw := mcpproxy.New(mcpproxy.Options{Implementation: impl, Caller: pool, Logger: logger})
+	go pool.Run(ctx, cfg.UpstreamRefresh)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-pool.Changes():
+				gw.SetCatalog(mcpproxy.BuildCatalog(pool.Tools(), logger))
+			}
+		}
+	}()
+
 	srv := server.New(cfg.ListenAddr, logger, version, map[string]server.Checker{
 		"database": db,
 		"cache":    kv,
-	})
+	}, gw.Handler())
 	return server.Run(ctx, srv, cfg.ShutdownTimeout, logger)
 }
 
