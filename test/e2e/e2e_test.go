@@ -24,6 +24,7 @@ import (
 // limitedUser only fake/echo (deploy/dev-access.json).
 const (
 	seededUser  = "user@example.com"
+	otherUser   = "other@example.com" // same rights as seededUser
 	limitedUser = "limited@example.com"
 )
 
@@ -259,7 +260,7 @@ func TestPerUserOAuthConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(page.Body, "fakeauth") || !strings.Contains(page.URL.Path, "/connections/callback") {
+	if !strings.Contains(page.Body, "fakeauth") || page.URL.Path != "/connections/fakeauth/callback" {
 		t.Fatalf("connect ended on %s: %.200s", page.URL, page.Body)
 	}
 
@@ -273,7 +274,9 @@ func TestPerUserOAuthConnection(t *testing.T) {
 	if _, err := browser.Post(ctx, base(t)+"/connections/fakeauth/disconnect", url.Values{}); err != nil {
 		t.Fatal(err)
 	}
-	if out, isErr := call(t, cs, "fakeauth__whoami", nil); !isErr || !connectLink.MatchString(out) {
+	// The user's tools give way to the connect placeholder again.
+	waitForTool(t, cs, "fakeauth__drawbridge_connect")
+	if out, isErr := call(t, cs, "fakeauth__drawbridge_connect", nil); !isErr || !connectLink.MatchString(out) {
 		t.Errorf("after disconnecting: %q (isError=%v)", out, isErr)
 	}
 
@@ -281,6 +284,7 @@ func TestPerUserOAuthConnection(t *testing.T) {
 	if _, err := browser.Visit(ctx, m[1]); err != nil {
 		t.Fatal(err)
 	}
+	waitForTool(t, cs, "fakeauth__whoami")
 	second, isErr := call(t, cs, "fakeauth__whoami", nil)
 	if isErr || second == first || !strings.HasPrefix(second, "upstream-user-") {
 		t.Errorf("after reconnecting: %q (first was %q)", second, first)
@@ -340,5 +344,40 @@ func TestPersonalAPIKey(t *testing.T) {
 	}
 	if out, _ := call(t, cs, "fakekey__whoami", nil); out != "key:k" {
 		t.Errorf("after extra header: %q", out)
+	}
+}
+
+// TestPerUserToolListsStayPrivate checks that the tools a user's own upstream account
+// lists are shown to that user only; colleagues see the connect placeholder until they
+// connect their own account.
+func TestPerUserToolListsStayPrivate(t *testing.T) {
+	ctx := context.Background()
+	mine := connect(t)
+	browser := oauthflow.NewBrowser(seededUser)
+	if _, err := browser.Visit(ctx, base(t)+"/connections/fakekey/connect"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browser.Post(ctx, base(t)+"/connections/fakekey/headers", url.Values{"X-Api-Key": {"private-key"}}); err != nil {
+		t.Fatal(err)
+	}
+	waitForTool(t, mine, "fakekey__whoami")
+
+	theirs, err := connectAs(t, otherUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := theirs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+	}
+	if slices.Contains(names, "fakekey__whoami") || !slices.Contains(names, "fakekey__drawbridge_connect") {
+		t.Errorf("another user sees %v; want only the connect placeholder for fakekey", names)
+	}
+	if out, isErr := call(t, theirs, "fakekey__drawbridge_connect", nil); !isErr || !connectLink.MatchString(out) {
+		t.Errorf("placeholder for the other user: %q", out)
 	}
 }

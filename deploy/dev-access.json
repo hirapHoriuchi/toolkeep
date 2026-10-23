@@ -1,6 +1,6 @@
 {
   "groups": [
-    { "name": "developers", "description": "Dummy group: every fake tool", "members": ["user@example.com"] },
+    { "name": "developers", "description": "Dummy group: every fake tool", "members": ["user@example.com", "other@example.com"] },
     { "name": "limited", "description": "Dummy group: the echo tool only", "members": ["limited@example.com"] }
   ],
   "toolsets": [
