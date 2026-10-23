@@ -102,7 +102,7 @@ func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) e
 		if _, err := tx.Exec(ctx, `DELETE FROM web_sessions WHERE user_id = $1`, id); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE oauth_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, id)
+		_, err = tx.Exec(ctx, `UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, id)
 		return err
 	})
 }
@@ -158,45 +158,105 @@ func (s *Store) CreateRoot(ctx context.Context, tokenHash []byte, email, passwor
 	return u, err
 }
 
-// RootCredential holds root's password hash and lockout state.
+// RootCredential holds root's password hash and both lockouts.
 type RootCredential struct {
 	PasswordHash   string     `db:"password_hash"`
-	FailedAttempts int        `db:"failed_attempts"`
 	LockedUntil    *time.Time `db:"locked_until"`
+	MFALockedUntil *time.Time `db:"mfa_locked_until"`
 }
 
 // RootCredential returns the credential of the root user.
 func (s *Store) RootCredential(ctx context.Context, userID string) (RootCredential, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT password_hash, failed_attempts, locked_until FROM root_credentials WHERE user_id = $1`, userID)
+		`SELECT password_hash, locked_until, mfa_locked_until FROM root_credentials WHERE user_id = $1`, userID)
 	return one[RootCredential](rows, err)
 }
 
-// RecordRootLogin updates the lockout state after a password attempt. After maxFailures
-// consecutive failures the account is locked for lockFor.
-func (s *Store) RecordRootLogin(ctx context.Context, userID string, success bool, maxFailures int, lockFor time.Duration) error {
-	if success {
-		_, err := s.pool.Exec(ctx,
-			`UPDATE root_credentials SET failed_attempts = 0, locked_until = NULL WHERE user_id = $1`, userID)
-		return err
-	}
+// Lockout settings: after Max consecutive failures, the step is locked for For.
+type Lockout struct {
+	Max int
+	For time.Duration
+}
+
+// RecordPasswordFailure counts a wrong root password, locking the password step when
+// the limit is reached.
+func (s *Store) RecordPasswordFailure(ctx context.Context, userID string, l Lockout) error {
+	return s.recordFailure(ctx, userID, l, "failed_attempts", "locked_until")
+}
+
+// RecordMFAFailure counts a wrong second-factor answer. Unlike the password counter it
+// is only cleared by a completed sign-in, so re-entering the password cannot reset it.
+func (s *Store) RecordMFAFailure(ctx context.Context, userID string, l Lockout) error {
+	return s.recordFailure(ctx, userID, l, "mfa_failed_attempts", "mfa_locked_until")
+}
+
+func (s *Store) recordFailure(ctx context.Context, userID string, l Lockout, counter, until string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE root_credentials SET
-			failed_attempts = CASE WHEN failed_attempts + 1 >= $2 THEN 0 ELSE failed_attempts + 1 END,
-			locked_until    = CASE WHEN failed_attempts + 1 >= $2 THEN now() + $3 * interval '1 second' ELSE locked_until END
-		WHERE user_id = $1`, userID, maxFailures, int64(lockFor.Seconds()))
+			`+counter+` = CASE WHEN `+counter+` + 1 >= $2 THEN 0 ELSE `+counter+` + 1 END,
+			`+until+`   = CASE WHEN `+counter+` + 1 >= $2 THEN now() + $3 * interval '1 second' ELSE `+until+` END
+		WHERE user_id = $1`, userID, l.Max, seconds(l.For))
 	return err
 }
 
-// SetRootPassword replaces root's password and clears the lockout.
-func (s *Store) SetRootPassword(ctx context.Context, userID, passwordHash string) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE root_credentials SET password_hash = $2, failed_attempts = 0, locked_until = NULL, updated_at = now()
-		WHERE user_id = $1`, userID, passwordHash)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
+// ResetPasswordFailures clears the password counter after a correct password.
+func (s *Store) ResetPasswordFailures(ctx context.Context, userID string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE root_credentials SET failed_attempts = 0, locked_until = NULL WHERE user_id = $1`, userID)
 	return err
+}
+
+// ResetAllFailures clears both counters once sign-in has fully succeeded.
+func (s *Store) ResetAllFailures(ctx context.Context, userID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE root_credentials SET failed_attempts = 0, locked_until = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL
+		WHERE user_id = $1`, userID)
+	return err
+}
+
+// SetupTokenMatches reports whether a setup token is pending and matches, without
+// consuming it. It lets setup reject wrong tokens before any expensive hashing.
+func (s *Store) SetupTokenMatches(ctx context.Context, tokenHash []byte) (bool, error) {
+	var stored []byte
+	if err := s.pool.QueryRow(ctx, `SELECT setup_token_hash FROM instance`).Scan(&stored); err != nil {
+		return false, err
+	}
+	return stored != nil && equalHash(stored, tokenHash), nil
+}
+
+// ResetRoot is the last-resort recovery run from the server shell: it sets a new root
+// password, clears lockouts, signs root out everywhere and discards pending codes and
+// ceremonies. With removeFactors, it also deletes every second factor, so root must
+// enrol a new one at the next sign-in.
+func (s *Store) ResetRoot(ctx context.Context, passwordHash string, removeFactors bool) (User, error) {
+	var u User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE is_root`)
+		if u, err = one[User](rows, err); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE root_credentials SET password_hash = $2, failed_attempts = 0, locked_until = NULL,
+				mfa_failed_attempts = 0, mfa_locked_until = NULL, updated_at = now() WHERE user_id = $1`,
+			u.ID, passwordHash); err != nil {
+			return err
+		}
+		for _, q := range []string{
+			`DELETE FROM web_sessions WHERE user_id = $1`,
+			`DELETE FROM email_otps WHERE user_id = $1`,
+		} {
+			if _, err := tx.Exec(ctx, q, u.ID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_ceremonies`); err != nil {
+			return err
+		}
+		if removeFactors {
+			_, err = tx.Exec(ctx, `DELETE FROM mfa_factors WHERE user_id = $1`, u.ID)
+		}
+		return err
+	})
+	return u, err
 }
 
 // Now returns the database clock, which all expiry checks use.
