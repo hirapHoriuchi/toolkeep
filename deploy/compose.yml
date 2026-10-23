@@ -6,6 +6,8 @@ services:
   drawbridge:
     image: ${DRAWBRIDGE_IMAGE:-drawbridge}:${DRAWBRIDGE_VERSION:-latest}
     restart: unless-stopped
+    # Must exceed DRAWBRIDGE_SHUTDOWN_TIMEOUT so in-flight requests can finish before SIGKILL.
+    stop_grace_period: 20s
     ports:
       - "${DRAWBRIDGE_PORT:-8080}:8080"
     environment:
