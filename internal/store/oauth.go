@@ -85,71 +85,94 @@ func (s *Store) ConsumeCode(ctx context.Context, codeHash []byte) (AuthCode, err
 	return one[AuthCode](rows, err)
 }
 
-// Grant describes the tokens issued for one authorization.
+// Grant is one authorization of a client by a user.
 type Grant struct {
-	FamilyID string `db:"family_id"`
+	ID       string `db:"id"`
 	ClientID string `db:"client_id"`
 	UserID   string `db:"user_id"`
 	Resource string `db:"resource"`
 	Scope    string `db:"scope"`
 }
 
-// IssueTokens stores a new access and refresh token for a grant.
+// IssueTokens creates a grant with its first access and refresh token.
 func (s *Store) IssueTokens(ctx context.Context, g Grant, accessHash, refreshHash []byte, accessTTL, refreshTTL time.Duration) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return insertTokens(ctx, tx, g, accessHash, refreshHash, accessTTL, refreshTTL)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO oauth_grants (id, client_id, user_id, resource, scope) VALUES ($1, $2, $3, $4, $5)`,
+			g.ID, g.ClientID, g.UserID, g.Resource, g.Scope); err != nil {
+			return err
+		}
+		return insertTokens(ctx, tx, g.ID, accessHash, refreshHash, accessTTL, refreshTTL)
 	})
 }
 
-func insertTokens(ctx context.Context, tx pgx.Tx, g Grant, accessHash, refreshHash []byte, accessTTL, refreshTTL time.Duration) error {
+func insertTokens(ctx context.Context, tx pgx.Tx, grantID string, accessHash, refreshHash []byte, accessTTL, refreshTTL time.Duration) error {
 	const q = `
-		INSERT INTO oauth_tokens (token_hash, kind, family_id, client_id, user_id, resource, scope, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8 * interval '1 second')`
-	if _, err := tx.Exec(ctx, q, accessHash, "access", g.FamilyID, g.ClientID, g.UserID, g.Resource, g.Scope, seconds(accessTTL)); err != nil {
+		INSERT INTO oauth_tokens (token_hash, kind, grant_id, expires_at)
+		VALUES ($1, $2, $3, now() + $4 * interval '1 second')`
+	if _, err := tx.Exec(ctx, q, accessHash, "access", grantID, seconds(accessTTL)); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, q, refreshHash, "refresh", g.FamilyID, g.ClientID, g.UserID, g.Resource, g.Scope, seconds(refreshTTL))
+	_, err := tx.Exec(ctx, q, refreshHash, "refresh", grantID, seconds(refreshTTL))
 	return err
 }
 
-// ErrTokenReused means a refresh token was presented twice; the whole family is revoked.
+// ErrTokenReused means a refresh token was presented twice; its grant has been revoked.
 var ErrTokenReused = errors.New("refresh token reused")
 
-// RotateRefresh exchanges a refresh token for a new pair. Presenting an already used
-// refresh token revokes every token of its family, as it suggests the token was stolen.
+// RotateRefresh exchanges a refresh token for a new pair. The grant row is locked first,
+// so rotation, reuse detection and revocation of one grant are strictly ordered.
+// Presenting an already used refresh token revokes the grant, as it suggests theft.
 func (s *Store) RotateRefresh(ctx context.Context, refreshHash, newAccess, newRefresh []byte, clientID string, accessTTL, refreshTTL time.Duration) (Grant, error) {
 	var g Grant
+	reused := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var usedAt, revokedAt *time.Time
-		var expired, disabled bool
-		err := tx.QueryRow(ctx, `
-			SELECT t.family_id, t.client_id, t.user_id, t.resource, t.scope, t.used_at, t.revoked_at,
-			       t.expires_at <= now(), u.disabled_at IS NOT NULL
-			FROM oauth_tokens t JOIN users u ON u.id = t.user_id
-			WHERE t.token_hash = $1 AND t.kind = 'refresh' FOR UPDATE OF t`, refreshHash).
-			Scan(&g.FamilyID, &g.ClientID, &g.UserID, &g.Resource, &g.Scope, &usedAt, &revokedAt, &expired, &disabled)
+		var grantID string
+		err := tx.QueryRow(ctx, `SELECT grant_id FROM oauth_tokens WHERE token_hash = $1 AND kind = 'refresh'`, refreshHash).Scan(&grantID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if g.ClientID != clientID || revokedAt != nil || expired || disabled {
+		var revoked, disabled bool
+		err = tx.QueryRow(ctx, `
+			SELECT g.id, g.client_id, g.user_id, g.resource, g.scope, g.revoked_at IS NOT NULL, u.disabled_at IS NOT NULL
+			FROM oauth_grants g JOIN users u ON u.id = g.user_id
+			WHERE g.id = $1 FOR UPDATE OF g`, grantID).
+			Scan(&g.ID, &g.ClientID, &g.UserID, &g.Resource, &g.Scope, &revoked, &disabled)
+		if err != nil {
+			return err
+		}
+		if revoked || disabled || g.ClientID != clientID {
 			return ErrNotFound
 		}
+		var usedAt *time.Time
+		var expired bool
+		if err := tx.QueryRow(ctx, `SELECT used_at, expires_at <= now() FROM oauth_tokens WHERE token_hash = $1`, refreshHash).
+			Scan(&usedAt, &expired); err != nil {
+			return err
+		}
 		if usedAt != nil {
-			return ErrTokenReused // the family is revoked below, outside the rolled-back transaction
+			reused = true
+			_, err := tx.Exec(ctx, `UPDATE oauth_grants SET revoked_at = now() WHERE id = $1`, g.ID)
+			return err // commit the revocation
+		}
+		if expired {
+			return ErrNotFound
 		}
 		if _, err := tx.Exec(ctx, `UPDATE oauth_tokens SET used_at = now() WHERE token_hash = $1`, refreshHash); err != nil {
 			return err
 		}
-		return insertTokens(ctx, tx, g, newAccess, newRefresh, accessTTL, refreshTTL)
+		return insertTokens(ctx, tx, g.ID, newAccess, newRefresh, accessTTL, refreshTTL)
 	})
-	if errors.Is(err, ErrTokenReused) {
-		_, rerr := s.pool.Exec(ctx, `UPDATE oauth_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL`, g.FamilyID)
-		return Grant{}, errors.Join(err, rerr)
+	if err != nil {
+		return Grant{}, err
 	}
-	return g, err
+	if reused {
+		return Grant{}, ErrTokenReused
+	}
+	return g, nil
 }
 
 // AccessToken is a valid access token and its owner.
@@ -161,21 +184,24 @@ type AccessToken struct {
 	ExpiresAt time.Time `db:"expires_at"`
 }
 
-// LookupAccessToken returns an unexpired, unrevoked access token of an active user.
+// LookupAccessToken returns an unexpired access token of an unrevoked grant of an active user.
 func (s *Store) LookupAccessToken(ctx context.Context, hash []byte) (AccessToken, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.user_id, t.client_id, t.resource, t.scope, t.expires_at
-		FROM oauth_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND u.disabled_at IS NULL`, hash)
+		SELECT g.user_id, g.client_id, g.resource, g.scope, t.expires_at
+		FROM oauth_tokens t
+		JOIN oauth_grants g ON g.id = t.grant_id
+		JOIN users u ON u.id = g.user_id
+		WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > now()
+		  AND g.revoked_at IS NULL AND u.disabled_at IS NULL`, hash)
 	return one[AccessToken](rows, err)
 }
 
-// RevokeToken revokes the family of the given access or refresh token (RFC 7009).
+// RevokeToken revokes the grant of the given access or refresh token (RFC 7009), if it
+// belongs to clientID.
 func (s *Store) RevokeToken(ctx context.Context, hash []byte, clientID string) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE oauth_tokens SET revoked_at = now()
-		WHERE revoked_at IS NULL AND family_id = (
-			SELECT family_id FROM oauth_tokens WHERE token_hash = $1 AND client_id = $2)`, hash, clientID)
+		UPDATE oauth_grants SET revoked_at = now()
+		WHERE revoked_at IS NULL AND client_id = $2
+		  AND id = (SELECT grant_id FROM oauth_tokens WHERE token_hash = $1)`, hash, clientID)
 	return err
 }
