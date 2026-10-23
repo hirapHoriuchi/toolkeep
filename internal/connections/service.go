@@ -5,6 +5,7 @@ package connections
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,9 +57,23 @@ type Service struct {
 	// lists only servers that matter to them.
 	visible func(userID, server string) bool
 
+	// Both caches are per server and remember the configuration they were built from
+	// (configKey), so an edited server is never served from its old settings.
 	mu      sync.Mutex
-	oauth   map[string]*oauthClient       // server -> discovered client configuration
-	clients map[string]oauth2.TokenSource // server -> shared client-credentials tokens
+	oauth   map[string]*oauthClient // server -> discovered client configuration
+	clients map[string]sharedToken  // server -> shared client-credentials tokens
+}
+
+type sharedToken struct {
+	key string
+	ts  oauth2.TokenSource
+}
+
+// configKey fingerprints the settings that OAuth state depends on.
+func configKey(cfg upstream.ServerConfig) string {
+	data, _ := json.Marshal([]any{cfg.URL, cfg.Auth, cfg.Auth.ClientSecret()})
+	sum := sha256.Sum256(data)
+	return string(sum[:])
 }
 
 // New creates the Service.
@@ -71,7 +86,7 @@ func New(opts Options) *Service {
 	client := *opts.HTTPClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	opts.HTTPClient = &client
-	return &Service{opts: opts, oauth: map[string]*oauthClient{}, clients: map[string]oauth2.TokenSource{}}
+	return &Service{opts: opts, oauth: map[string]*oauthClient{}, clients: map[string]sharedToken{}}
 }
 
 // SetServers connects the service to the upstream pool. The pool needs the service as
@@ -244,10 +259,12 @@ func expiry(t *oauth2.Token) *time.Time {
 
 // clientCredentials returns the shared token for an oauth_client server.
 func (s *Service) clientCredentials(ctx context.Context, cfg upstream.ServerConfig) (http.Header, error) {
+	key := configKey(cfg)
 	s.mu.Lock()
-	ts, ok := s.clients[cfg.Name]
+	cached, ok := s.clients[cfg.Name]
 	s.mu.Unlock()
-	if !ok {
+	ts := cached.ts
+	if !ok || cached.key != key {
 		client, err := s.discover(ctx, cfg)
 		if err != nil {
 			return nil, err
@@ -259,7 +276,7 @@ func (s *Service) clientCredentials(ctx context.Context, cfg upstream.ServerConf
 		}
 		ts = oauth2.ReuseTokenSource(nil, cc.TokenSource(context.WithValue(context.Background(), oauth2.HTTPClient, s.opts.HTTPClient)))
 		s.mu.Lock()
-		s.clients[cfg.Name] = ts
+		s.clients[cfg.Name] = sharedToken{key: key, ts: ts}
 		s.mu.Unlock()
 	}
 	tok, err := ts.Token()

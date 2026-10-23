@@ -43,15 +43,17 @@ type oauthClient struct {
 	clientID     string
 	clientSecret string
 	fetched      time.Time
+	key          string // configKey of the settings it was discovered with
 }
 
 // discover finds the upstream's authorization server, as MCP clients do: from the
 // server's protected-resource metadata, unless an issuer is configured.
 func (s *Service) discover(ctx context.Context, cfg upstream.ServerConfig) (*oauthClient, error) {
+	key := configKey(cfg)
 	s.mu.Lock()
 	c, ok := s.oauth[cfg.Name]
 	s.mu.Unlock()
-	if ok && time.Since(c.fetched) < discoveryTTL {
+	if ok && c.key == key && time.Since(c.fetched) < discoveryTTL {
 		return c, nil
 	}
 	// Plain http is accepted only when the administrator configured an http upstream.
@@ -104,7 +106,7 @@ func (s *Service) discover(ctx context.Context, cfg upstream.ServerConfig) (*oau
 		return nil, fmt.Errorf("%s: metadata lacks authorization or token endpoint", issuer)
 	}
 
-	c = &oauthClient{meta: &meta, fetched: time.Now(), clientID: cfg.Auth.ClientID, clientSecret: cfg.Auth.ClientSecret()}
+	c = &oauthClient{meta: &meta, fetched: time.Now(), key: key, clientID: cfg.Auth.ClientID, clientSecret: cfg.Auth.ClientSecret()}
 	if c.clientID == "" && cfg.Auth.Type == upstream.AuthOAuthUser {
 		if err := s.register(ctx, cfg, issuer, c); err != nil {
 			return nil, err
