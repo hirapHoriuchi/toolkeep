@@ -2,6 +2,7 @@ package connections
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -26,7 +27,7 @@ const (
 // Routes registers the settings pages on mux.
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /connections", s.list)
-	mux.HandleFunc("GET /connections/callback", s.callback)
+	mux.HandleFunc("GET /connections/{server}/callback", s.callback)
 	mux.HandleFunc("GET /connections/{server}/connect", s.connect)
 	mux.HandleFunc("POST /connections/{server}/headers", s.saveHeaders)
 	mux.HandleFunc("POST /connections/{server}/disconnect", s.disconnect)
@@ -123,7 +124,7 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 	data, _ := json.Marshal(st)
 	http.SetCookie(w, &http.Cookie{
 		Name: connectCookie, Value: base64.RawURLEncoding.EncodeToString(s.opts.Box.Seal(data, []byte(connectCookie))),
-		Path: "/connections/callback", MaxAge: int(connectTTL.Seconds()), HttpOnly: true,
+		Path: "/connections/", MaxAge: int(connectTTL.Seconds()), HttpOnly: true,
 		Secure: s.opts.PublicURL.Scheme == "https", SameSite: http.SameSiteLaxMode,
 	})
 	// RFC 8707: ask for a token for this server only.
@@ -137,7 +138,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	var st connectState
 	c, err := r.Cookie(connectCookie)
-	http.SetCookie(w, &http.Cookie{Name: connectCookie, Value: "", Path: "/connections/callback", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: connectCookie, Value: "", Path: "/connections/", MaxAge: -1})
 	if err == nil {
 		var raw, plain []byte
 		if raw, err = base64.RawURLEncoding.DecodeString(c.Value); err == nil {
@@ -147,7 +148,8 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The flow must finish in the browser, and for the user, that started it.
-	if err != nil || st.UserID != u.ID || time.Now().Unix() > st.Exp || st.State != r.URL.Query().Get("state") || st.State == "" {
+	if err != nil || st.UserID != u.ID || st.Server != r.PathValue("server") || time.Now().Unix() > st.Exp ||
+		st.State == "" || !constantEqual(st.State, r.URL.Query().Get("state")) {
 		s.opts.UI.Error(w, r, http.StatusBadRequest, "err.upstream")
 		return
 	}
@@ -166,6 +168,16 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// RFC 9207: if the server identifies itself in the response, it must be the one
+	// this flow was sent to.
+	if client, err := s.discover(r.Context(), cfg); err == nil {
+		iss := r.URL.Query().Get("iss")
+		if (client.meta.IssParameter && iss == "") || (iss != "" && strings.TrimRight(iss, "/") != strings.TrimRight(client.meta.Issuer, "/")) {
+			s.opts.Logger.Warn("authorization response from an unexpected issuer", "upstream", cfg.Name, "iss", iss)
+			s.opts.UI.Error(w, r, http.StatusBadRequest, "err.upstream")
+			return
+		}
+	}
 	ctx := context.WithValue(r.Context(), oauth2.HTTPClient, s.opts.HTTPClient)
 	tok, err := conf.Exchange(ctx, r.URL.Query().Get("code"), oauth2.VerifierOption(st.Verifier), oauth2.SetAuthURLParam("resource", cfg.URL))
 	if err != nil {
@@ -178,7 +190,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("user connected an upstream account", "upstream", cfg.Name, "user", u.ID)
-	s.servers.RequestRefresh(cfg.Name)
+	s.servers.RefreshUser(u.ID)
 	s.opts.UI.Render(w, r, http.StatusOK, "connected", ui.Page{Title: "conn.done", Data: map[string]string{"Server": cfg.Name}})
 }
 
@@ -230,7 +242,7 @@ func (s *Service) saveHeaders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("user saved upstream credentials", "upstream", cfg.Name, "user", u.ID)
-	s.servers.RequestRefresh(cfg.Name)
+	s.servers.RefreshUser(u.ID)
 	http.Redirect(w, r, "/connections", http.StatusSeeOther)
 }
 
@@ -244,6 +256,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("user disconnected an upstream account", "upstream", r.PathValue("server"), "user", u.ID)
+	s.servers.RefreshUser(u.ID)
 	http.Redirect(w, r, "/connections", http.StatusSeeOther)
 }
 
@@ -251,3 +264,5 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
 	s.opts.Logger.Error("request failed", "path", r.URL.Path, "err", err)
 	s.opts.UI.Error(w, r, http.StatusInternalServerError, "err.generic")
 }
+
+func constantEqual(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }

@@ -27,6 +27,8 @@ type serverMeta struct {
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
 	RegistrationEndpoint  string `json:"registration_endpoint"`
+	// IssParameter says authorization responses carry iss (RFC 9207).
+	IssParameter bool `json:"authorization_response_iss_parameter_supported"`
 }
 
 // resourceMeta is the part of RFC 9728 protected-resource metadata the gateway uses.
@@ -78,7 +80,10 @@ func (s *Service) discover(ctx context.Context, cfg upstream.ServerConfig) (*oau
 
 	var meta serverMeta
 	var err error
-	for _, u := range append(wellKnown(issuer, "oauth-authorization-server"), wellKnown(issuer, "openid-configuration")...) {
+	// RFC 8414 inserts the well-known segment before the issuer path; OpenID Connect
+	// Discovery appends it after the issuer path.
+	candidates := append(wellKnown(issuer, "oauth-authorization-server"), strings.TrimRight(issuer, "/")+"/.well-known/openid-configuration")
+	for _, u := range candidates {
 		if err = s.getJSON(ctx, u, insecure, &meta); err == nil {
 			break
 		}
@@ -113,8 +118,8 @@ func (s *Service) discover(ctx context.Context, cfg upstream.ServerConfig) (*oau
 
 // register reuses or creates the gateway's dynamic registration at the upstream.
 func (s *Service) register(ctx context.Context, cfg upstream.ServerConfig, issuer string, c *oauthClient) error {
-	stored, err := s.opts.Store.UpstreamClient(ctx, cfg.Name)
-	if err == nil && stored.Issuer == issuer {
+	stored, err := s.opts.Store.UpstreamClient(ctx, cfg.Name, issuer)
+	if err == nil {
 		c.clientID = stored.ClientID
 		if stored.ClientSecret != nil {
 			plain, err := s.opts.Box.Open(stored.ClientSecret, []byte("upstream-client:"+cfg.Name))
@@ -133,7 +138,7 @@ func (s *Service) register(ctx context.Context, cfg upstream.ServerConfig, issue
 	}
 	resp, err := oauthex.RegisterClient(ctx, c.meta.RegistrationEndpoint, &oauthex.ClientRegistrationMetadata{
 		ClientName:              "Drawbridge (" + s.opts.PublicURL.Host + ")",
-		RedirectURIs:            []string{s.callbackURL()},
+		RedirectURIs:            []string{s.callbackURL(cfg.Name)},
 		GrantTypes:              []string{"authorization_code", "refresh_token"},
 		ResponseTypes:           []string{"code"},
 		TokenEndpointAuthMethod: "none",
@@ -151,7 +156,15 @@ func (s *Service) register(ctx context.Context, cfg upstream.ServerConfig, issue
 	}
 	if saved.ClientID != rec.ClientID {
 		// Another replica registered first; use its registration.
-		return s.register(ctx, cfg, issuer, c)
+		c.clientID, c.clientSecret = saved.ClientID, ""
+		if saved.ClientSecret != nil {
+			plain, err := s.opts.Box.Open(saved.ClientSecret, []byte("upstream-client:"+cfg.Name))
+			if err != nil {
+				return err
+			}
+			c.clientSecret = string(plain)
+		}
+		return nil
 	}
 	c.clientID, c.clientSecret = resp.ClientID, resp.ClientSecret
 	s.opts.Logger.Info("registered with upstream authorization server", "upstream", cfg.Name, "issuer", issuer)
@@ -168,7 +181,7 @@ func (s *Service) oauthConfig(ctx context.Context, cfg upstream.ServerConfig) (*
 		ClientID:     c.clientID,
 		ClientSecret: c.clientSecret,
 		Endpoint:     oauth2.Endpoint{AuthURL: c.meta.AuthorizationEndpoint, TokenURL: c.meta.TokenEndpoint},
-		RedirectURL:  s.callbackURL(),
+		RedirectURL:  s.callbackURL(cfg.Name),
 		Scopes:       cfg.Auth.Scopes,
 	}, nil
 }

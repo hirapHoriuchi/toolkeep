@@ -45,7 +45,7 @@ type Options struct {
 type Servers interface {
 	Configs() []upstream.ServerConfig
 	Config(name string) (upstream.ServerConfig, bool)
-	RequestRefresh(name string)
+	RefreshUser(identity string)
 }
 
 // Service implements upstream.Credentials and serves the settings page.
@@ -66,6 +66,11 @@ func New(opts Options) *Service {
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = http.DefaultClient
 	}
+	// Never follow redirects in OAuth traffic: a redirecting token endpoint would get the
+	// code, verifier, refresh token or client secret re-sent to another host.
+	client := *opts.HTTPClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	opts.HTTPClient = &client
 	return &Service{opts: opts, oauth: map[string]*oauthClient{}, clients: map[string]oauth2.TokenSource{}}
 }
 
@@ -81,7 +86,11 @@ func (s *Service) ConnectURL(server string) string {
 	return s.opts.PublicURL.String() + "/connections/" + url.PathEscape(server) + "/connect"
 }
 
-func (s *Service) callbackURL() string { return s.opts.PublicURL.String() + "/connections/callback" }
+// callbackURL is per server, so a code can only come back to the flow of the server it
+// was meant for (defending against mix-up between authorization servers).
+func (s *Service) callbackURL(server string) string {
+	return s.opts.PublicURL.String() + "/connections/" + url.PathEscape(server) + "/callback"
+}
 
 // sealing binds every stored credential to its user and server.
 func additional(userID, server string) []byte { return []byte("connection:" + userID + ":" + server) }
@@ -103,30 +112,31 @@ func (s *Service) open(c store.Connection, v any) error {
 }
 
 // Header implements upstream.Credentials.
-func (s *Service) Header(ctx context.Context, identity, server string) (http.Header, error) {
+func (s *Service) Header(ctx context.Context, identity, server string) (upstream.Credential, error) {
 	cfg, ok := s.servers.Config(server)
 	if !ok {
-		return nil, upstream.ErrUnknownServer
+		return upstream.Credential{}, upstream.ErrUnknownServer
 	}
 	switch cfg.Auth.Type {
 	case upstream.AuthOAuthClient:
-		return s.clientCredentials(ctx, cfg)
+		h, err := s.clientCredentials(ctx, cfg)
+		return upstream.Credential{Header: h}, err
 	case upstream.AuthOAuthUser:
-		tok, err := s.userToken(ctx, cfg, identity)
+		tok, rev, err := s.userToken(ctx, cfg, identity)
 		if err != nil {
-			return nil, err
+			return upstream.Credential{}, err
 		}
-		return http.Header{"Authorization": {"Bearer " + tok.AccessToken}}, nil
+		return upstream.Credential{Header: http.Header{"Authorization": {"Bearer " + tok.AccessToken}}, Revision: rev}, nil
 	case upstream.AuthUserHeaders:
 		c, err := s.opts.Store.Connection(ctx, identity, server)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, upstream.ErrNotConnected
+			return upstream.Credential{}, upstream.ErrNotConnected
 		} else if err != nil {
-			return nil, err
+			return upstream.Credential{}, err
 		}
 		var values map[string]string
 		if err := s.open(c, &values); err != nil {
-			return nil, err
+			return upstream.Credential{}, err
 		}
 		h := http.Header{}
 		for _, f := range cfg.Auth.Fields {
@@ -134,20 +144,15 @@ func (s *Service) Header(ctx context.Context, identity, server string) (http.Hea
 				h.Set(f.Header, v)
 			}
 		}
-		return h, nil
+		return upstream.Credential{Header: h, Revision: c.Revision}, nil
 	default:
-		return nil, upstream.ErrNotConnected
+		return upstream.Credential{}, upstream.ErrNotConnected
 	}
 }
 
-// Listers implements upstream.Credentials.
-func (s *Service) Listers(ctx context.Context, server string, limit int) ([]string, error) {
-	return s.opts.Store.RecentConnectionUsers(ctx, server, limit)
-}
-
 // Rejected implements upstream.Credentials: the upstream refused the credential, so it
-// is forgotten and the user is asked to connect again.
-func (s *Service) Rejected(ctx context.Context, identity, server string) {
+// is forgotten (unless it was replaced meanwhile) and the user is asked to connect again.
+func (s *Service) Rejected(ctx context.Context, identity, server string, revision int64) {
 	if identity == "" {
 		s.mu.Lock()
 		delete(s.clients, server) // fetch a new client-credentials token next time
@@ -155,37 +160,39 @@ func (s *Service) Rejected(ctx context.Context, identity, server string) {
 		return
 	}
 	s.opts.Logger.Info("upstream rejected a user's credential; removing it", "upstream", server, "user", identity)
-	if err := s.opts.Store.DeleteConnection(context.WithoutCancel(ctx), identity, server); err != nil {
+	if err := s.opts.Store.DeleteConnectionRevision(context.WithoutCancel(ctx), identity, server, revision); err != nil {
 		s.opts.Logger.Warn("removing rejected credential failed", "err", err)
 	}
 }
 
-// userToken returns a valid OAuth token for the user, refreshing it when it is about to
-// expire. The refresh holds a row lock, so concurrent calls and replicas refresh once.
-func (s *Service) userToken(ctx context.Context, cfg upstream.ServerConfig, userID string) (*oauth2.Token, error) {
+// userToken returns a valid OAuth token for the user and its revision, refreshing it
+// when it is about to expire. The refresh holds a row lock, so concurrent calls and
+// replicas refresh once. Only an invalid_grant answer discards the credential; transient
+// failures keep it for the next attempt.
+func (s *Service) userToken(ctx context.Context, cfg upstream.ServerConfig, userID string) (*oauth2.Token, int64, error) {
 	c, err := s.opts.Store.Connection(ctx, userID, cfg.Name)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, upstream.ErrNotConnected
+		return nil, 0, upstream.ErrNotConnected
 	} else if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var tok oauth2.Token
 	if err := s.open(c, &tok); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if fresh(&tok) {
-		return &tok, nil
+		return &tok, c.Revision, nil
 	}
 	if tok.RefreshToken == "" {
-		_ = s.opts.Store.DeleteConnection(ctx, userID, cfg.Name)
-		return nil, upstream.ErrNotConnected
+		_ = s.opts.Store.DeleteConnectionRevision(ctx, userID, cfg.Name, c.Revision)
+		return nil, 0, upstream.ErrNotConnected
 	}
 	conf, err := s.oauthConfig(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var refreshed oauth2.Token
-	_, err = s.opts.Store.UpdateConnection(ctx, userID, cfg.Name, func(cur store.Connection) (*store.Connection, error) {
+	saved, err := s.opts.Store.UpdateConnection(ctx, userID, cfg.Name, func(cur store.Connection) (*store.Connection, error) {
 		var t oauth2.Token
 		if err := s.open(cur, &t); err != nil {
 			return nil, err
@@ -196,8 +203,13 @@ func (s *Service) userToken(ctx context.Context, cfg upstream.ServerConfig, user
 		}
 		hctx := context.WithValue(ctx, oauth2.HTTPClient, s.opts.HTTPClient)
 		next, err := conf.TokenSource(hctx, &oauth2.Token{RefreshToken: t.RefreshToken}).Token()
+		var re *oauth2.RetrieveError
+		if errors.As(err, &re) && re.ErrorCode == "invalid_grant" {
+			s.opts.Logger.Info("upstream refused the refresh token; asking the user to reconnect", "upstream", cfg.Name)
+			return nil, store.ErrDeleteConnection
+		}
 		if err != nil {
-			return nil, fmt.Errorf("%w: refreshing token: %w", upstream.ErrNotConnected, err)
+			return nil, fmt.Errorf("refreshing token for %s: %w", cfg.Name, err)
 		}
 		if next.RefreshToken == "" {
 			next.RefreshToken = t.RefreshToken // the server kept the old refresh token
@@ -209,18 +221,13 @@ func (s *Service) userToken(ctx context.Context, cfg upstream.ServerConfig, user
 		refreshed = *next
 		return &store.Connection{Secret: sealed, ExpiresAt: expiry(next)}, nil
 	})
-	if errors.Is(err, upstream.ErrNotConnected) {
-		s.opts.Logger.Info("refreshing a user's upstream token failed; asking them to reconnect", "upstream", cfg.Name, "err", err)
-		_ = s.opts.Store.DeleteConnection(ctx, userID, cfg.Name)
-		return nil, upstream.ErrNotConnected
-	}
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, upstream.ErrNotConnected
+		return nil, 0, upstream.ErrNotConnected
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return &refreshed, nil
+	return &refreshed, saved.Revision, nil
 }
 
 func fresh(t *oauth2.Token) bool {
