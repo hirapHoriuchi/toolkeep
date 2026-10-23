@@ -129,7 +129,7 @@ func (a *API) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrBuiltin), errors.Is(err, servers.ErrReadOnly):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, servers.ErrInvalid):
+	case errors.Is(err, servers.ErrInvalid), errors.Is(err, store.ErrReservedName):
 		badRequest(w, err)
 	default:
 		a.opts.Logger.Error("admin API request failed", "err", err)

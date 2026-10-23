@@ -165,6 +165,76 @@ func TestPartialAdmin(t *testing.T) {
 	}
 }
 
+// TestPartialAdminCannotEscalate covers the indirect ways to widen administrative rights:
+// writing a wider policy, joining a group that has one, or removing a Deny.
+func TestPartialAdminCannotEscalate(t *testing.T) {
+	e := newEnv(t)
+	u, _ := e.db.CreateUser(ctx, "partial@example.com", "")
+	other, _ := e.db.CreateUser(ctx, "other@example.com", "")
+	err := e.db.ApplyAccess(ctx, store.AccessConfig{
+		Groups: []store.GroupConfig{{Name: "admins", Members: []string{other.Email}}, {Name: "plain", Members: []string{}}},
+		Policies: []store.PolicyConfig{
+			{Name: "Partial", Document: json.RawMessage(`{"statements":[{"effect":"Allow","actions":["admin:AccessUI","admin:ManageGroups","admin:ManagePolicies","admin:ManageSSO","admin:ManageUsers"],"resources":["mgw:admin"]}]}`)},
+			{Name: "NoAudit", Document: json.RawMessage(`{"statements":[{"effect":"Deny","actions":["admin:ViewAuditLog"],"resources":["*"]}]}`)},
+			{Name: "Tools", Document: json.RawMessage(`{"statements":[{"effect":"Allow","actions":["mcp:CallTool"],"resources":["mgw:tool/x/*"]}]}`)},
+		},
+		Attachments: []store.AttachmentConfig{
+			{Policy: "Partial", User: u.Email}, {Policy: "NoAudit", User: u.Email},
+			{Policy: "AdministratorAccess", Group: "admins"},
+		},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.rules.Reload(ctx)
+	s := e.session(u)
+	ids := map[string]string{}
+	var policies []store.Policy
+	e.do(s, "GET", "/api/admin/policies", nil, &policies)
+	for _, p := range policies {
+		ids[p.Name] = p.ID
+	}
+	var groups []store.Group
+	e.do(s, "GET", "/api/admin/groups", nil, &groups)
+	for _, g := range groups {
+		ids["group:"+g.Name] = g.ID
+	}
+
+	wide := map[string]any{"name": "Everything", "document": json.RawMessage(`{"statements":[{"effect":"Allow","actions":["*"],"resources":["*"]}]}`)}
+	checks := []struct {
+		name, method, path string
+		body               any
+	}{
+		{"create a wildcard policy", "POST", "/api/admin/policies", wide},
+		{"widen an own policy", "PUT", "/api/admin/policies/" + ids["Partial"], wide},
+		{"delete an admin Deny", "DELETE", "/api/admin/policies/" + ids["NoAudit"], nil},
+		{"detach an admin Deny", "PUT", "/api/admin/attachments", map[string]any{"policyId": ids["NoAudit"], "principalType": "user", "principalId": u.ID, "attached": false}},
+		{"join an admin group", "PUT", "/api/admin/groups/" + ids["group:admins"], map[string]any{"name": "admins", "members": []string{other.ID, u.ID}}},
+		{"delete an admin group", "DELETE", "/api/admin/groups/" + ids["group:admins"], nil},
+		{"add an identity provider", "POST", "/api/admin/providers", map[string]any{"kind": "oidc", "name": "evil", "issuer": "https://idp.test", "clientId": "c", "clientSecret": "s", "enabled": true}},
+	}
+	for _, c := range checks {
+		if code := e.do(s, c.method, c.path, c.body, nil); code != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403", c.name, code)
+		}
+	}
+	if code := e.do(s, "POST", "/api/admin/policies", map[string]any{"name": "toolset-x", "document": json.RawMessage(`{"statements":[{"effect":"Allow","actions":["mcp:CallTool"],"resources":["*"]}]}`)}, nil); code != http.StatusBadRequest {
+		t.Errorf("reserved policy name: %d", code)
+	}
+
+	// Work that does not touch administration stays possible.
+	if code := e.do(s, "PUT", "/api/admin/policies/"+ids["Tools"], map[string]any{"name": "Tools", "document": json.RawMessage(`{"statements":[{"effect":"Allow","actions":["mcp:CallTool"],"resources":["*"]}]}`)}, nil); code != http.StatusOK {
+		t.Errorf("tool policy update: %d", code)
+	}
+	if code := e.do(s, "PUT", "/api/admin/groups/"+ids["group:plain"], map[string]any{"name": "plain", "members": []string{u.ID}}, nil); code != http.StatusOK {
+		t.Errorf("plain group update: %d", code)
+	}
+	root := e.root()
+	if code := e.do(s, "PATCH", "/api/admin/users/"+root.ID, map[string]any{"disabled": true}, nil); code != http.StatusForbidden {
+		t.Errorf("disabling root: %d", code)
+	}
+}
+
 func TestMatrixGrantsToolset(t *testing.T) {
 	e := newEnv(t)
 	s := e.session(e.root())
@@ -276,6 +346,30 @@ func TestProviders(t *testing.T) {
 	raw, _ := json.Marshal(list)
 	if strings.Contains(string(raw), "dummy") || !strings.Contains(string(raw), "login.microsoftonline.com/11111111") {
 		t.Errorf("providers = %s", raw)
+	}
+
+	// An SSO administrator who is not root may rename or disable, but not re-point.
+	u, _ := e.db.CreateUser(ctx, "sso-admin@example.com", "")
+	err := e.db.ApplyAccess(ctx, store.AccessConfig{
+		Policies:    []store.PolicyConfig{{Name: "SSO", Document: json.RawMessage(`{"statements":[{"effect":"Allow","actions":["admin:AccessUI","admin:ManageSSO"],"resources":["mgw:admin"]}]}`)}},
+		Attachments: []store.AttachmentConfig{{Policy: "SSO", User: u.Email}},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.rules.Reload(ctx)
+	us := e.session(u)
+	same := map[string]any{"kind": "microsoft", "name": "Renamed", "tenant": "11111111-2222-3333-4444-555555555555", "clientId": "cid", "enabled": false}
+	if code := e.do(us, "PUT", "/api/admin/providers/"+out.ID, same, nil); code != http.StatusOK {
+		t.Errorf("rename and disable: %d", code)
+	}
+	same["enabled"] = true
+	if code := e.do(us, "PUT", "/api/admin/providers/"+out.ID, same, nil); code != http.StatusForbidden {
+		t.Errorf("enabling: %d", code)
+	}
+	same["enabled"], same["tenant"] = false, "99999999-2222-3333-4444-555555555555"
+	if code := e.do(us, "PUT", "/api/admin/providers/"+out.ID, same, nil); code != http.StatusForbidden {
+		t.Errorf("changing the tenant: %d", code)
 	}
 }
 
