@@ -70,18 +70,28 @@ func load(getenv func(string) string) (Config, error) {
 	return cfg, errors.Join(errs...)
 }
 
-// HealthcheckAddr returns the loopback address of the local listener. It only needs
-// DRAWBRIDGE_LISTEN_ADDR, so the health probe works without database credentials.
+// HealthcheckAddr returns the address the local health probe should dial. It only needs
+// DRAWBRIDGE_LISTEN_ADDR, so the probe works without database credentials.
 func HealthcheckAddr() (string, error) {
-	addr := strings.TrimSpace(os.Getenv(envPrefix + "LISTEN_ADDR"))
-	if addr == "" {
-		addr = DefaultListenAddr
+	return healthcheckAddr(strings.TrimSpace(os.Getenv(envPrefix + "LISTEN_ADDR")))
+}
+
+// healthcheckAddr keeps an explicit listen host and maps wildcard hosts to loopback.
+func healthcheckAddr(listen string) (string, error) {
+	if listen == "" {
+		listen = DefaultListenAddr
 	}
-	_, port, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return "", fmt.Errorf("%sLISTEN_ADDR: %w", envPrefix, err)
 	}
-	return net.JoinHostPort("127.0.0.1", port), nil
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return net.JoinHostPort(host, port), nil
 }
 
 func missing(key string) error {

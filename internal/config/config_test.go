@@ -40,6 +40,27 @@ func TestLoadOverrides(t *testing.T) {
 	}
 }
 
+func TestHealthcheckAddr(t *testing.T) {
+	tests := map[string]string{
+		"":               "127.0.0.1:8080",
+		":9090":          "127.0.0.1:9090",
+		"0.0.0.0:8080":   "127.0.0.1:8080",
+		"[::]:8080":      "[::1]:8080",
+		"[::1]:8080":     "[::1]:8080",
+		"10.0.0.5:8080":  "10.0.0.5:8080",
+		"localhost:8080": "localhost:8080",
+	}
+	for listen, want := range tests {
+		got, err := healthcheckAddr(listen)
+		if err != nil || got != want {
+			t.Errorf("healthcheckAddr(%q) = %q, %v; want %q", listen, got, err, want)
+		}
+	}
+	if _, err := healthcheckAddr("no-port"); err == nil {
+		t.Error("expected error for address without port")
+	}
+}
+
 func TestLoadReportsAllErrors(t *testing.T) {
 	_, err := load(envFrom(map[string]string{
 		"DRAWBRIDGE_SHUTDOWN_TIMEOUT": "-1s",
