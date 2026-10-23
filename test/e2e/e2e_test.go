@@ -1,8 +1,12 @@
-// Package e2e exercises a running gateway, started with the development compose stack.
+// Package e2e exercises a running gateway, started with the development compose stack
+// and seeded by deploy/dev-seed.sh.
 package e2e
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -10,7 +14,12 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"drawbridge/internal/testutil/oauthflow"
 )
+
+// seededUser is registered by deploy/dev-seed.sh.
+const seededUser = "user@example.com"
 
 func gatewayURL(t *testing.T) string {
 	t.Helper()
@@ -21,16 +30,32 @@ func gatewayURL(t *testing.T) string {
 	return url
 }
 
-func connect(t *testing.T) *mcp.ClientSession {
+func base(t *testing.T) string {
+	return strings.TrimSuffix(gatewayURL(t), "/mcp")
+}
+
+func connectAs(t *testing.T, email string) (*mcp.ClientSession, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "drawbridge-e2e", Version: "test"}, nil)
-	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: gatewayURL(t)}, nil)
+	transport, err := oauthflow.Transport(gatewayURL(t), email)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cs.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "drawbridge-e2e", Version: "test"}, nil)
+	cs, err := client.Connect(ctx, transport, nil)
+	if err == nil {
+		t.Cleanup(func() { cs.Close() })
+	}
+	return cs, err
+}
+
+func connect(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	cs, err := connectAs(t, seededUser)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return cs
 }
 
@@ -47,6 +72,46 @@ func call(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any)
 		}
 	}
 	return sb.String(), res.IsError
+}
+
+func TestUnauthenticatedRequestPointsToMetadata(t *testing.T) {
+	resp, err := http.Post(gatewayURL(t), "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401", resp.StatusCode)
+	}
+	if h := resp.Header.Get("WWW-Authenticate"); !strings.Contains(h, "resource_metadata=") {
+		t.Errorf("WWW-Authenticate = %q", h)
+	}
+}
+
+func TestMetadata(t *testing.T) {
+	get := func(path string) map[string]any {
+		resp, err := http.Get(base(t) + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	prm := get("/.well-known/oauth-protected-resource/mcp")
+	if prm["resource"] != gatewayURL(t) {
+		t.Errorf("resource = %v", prm["resource"])
+	}
+	asm := get("/.well-known/oauth-authorization-server")
+	if asm["issuer"] != base(t) || asm["client_id_metadata_document_supported"] != true {
+		t.Errorf("authorization server metadata = %v", asm)
+	}
+	if methods, _ := asm["code_challenge_methods_supported"].([]any); !slices.Contains(methods, any("S256")) {
+		t.Errorf("PKCE S256 not advertised: %v", asm)
+	}
 }
 
 func TestToolsAreNamespaced(t *testing.T) {
@@ -99,5 +164,12 @@ func TestUnknownToolIsRejected(t *testing.T) {
 	cs := connect(t)
 	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fake__nope"}); err == nil {
 		t.Error("unknown tool call succeeded")
+	}
+}
+
+func TestUnregisteredUserCannotConnect(t *testing.T) {
+	_, err := connectAs(t, "stranger@example.com")
+	if !errors.Is(err, oauthflow.ErrDenied) {
+		t.Errorf("unregistered user: err = %v, want sign-in to be refused", err)
 	}
 }
