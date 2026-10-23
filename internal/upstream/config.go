@@ -35,7 +35,20 @@ type ServerConfig struct {
 	SecretHeaders map[string]string `json:"secretHeaders,omitempty"`
 	// Auth selects how the gateway authenticates to the server beyond fixed headers.
 	Auth AuthConfig `json:"auth,omitzero"`
+
+	// SecretValues are secret header values held in memory, for servers registered in
+	// the admin UI (whose secrets are stored encrypted rather than in the environment).
+	SecretValues map[string]string `json:"-"`
+	// Source is "file" for servers from the configuration file and "admin" for those
+	// registered in the admin UI.
+	Source string `json:"-"`
 }
+
+// Server sources.
+const (
+	SourceFile  = "file"
+	SourceAdmin = "admin"
+)
 
 // Upstream authentication types.
 const (
@@ -64,6 +77,9 @@ type AuthConfig struct {
 	AuthorizationServer string `json:"authorizationServer,omitempty"`
 	// Fields lists the headers each user fills in, for user_headers.
 	Fields []HeaderField `json:"fields,omitempty"`
+	// ClientSecretValue is the client secret held in memory, for servers registered in
+	// the admin UI.
+	ClientSecretValue string `json:"-"`
 }
 
 // HeaderField is a header a user provides for themselves.
@@ -81,6 +97,9 @@ func (s ServerConfig) PerUser() bool {
 
 // ClientSecret returns the configured OAuth client secret, if any.
 func (a AuthConfig) ClientSecret() string {
+	if a.ClientSecretValue != "" {
+		return a.ClientSecretValue
+	}
 	if a.ClientSecretEnv == "" {
 		return ""
 	}
@@ -102,7 +121,7 @@ func (a AuthConfig) validate() error {
 	case AuthNone, AuthOAuthUser:
 	case AuthOAuthClient:
 		if a.ClientID == "" || a.ClientSecret() == "" {
-			errs = append(errs, errors.New("auth: oauth_client needs clientId and clientSecretEnv (set)"))
+			errs = append(errs, errors.New("auth: oauth_client needs clientId and a client secret"))
 		}
 	case AuthUserHeaders:
 		if len(a.Fields) == 0 {
@@ -152,6 +171,7 @@ type fileFormat struct {
 }
 
 // LoadFile reads upstream definitions from a JSON file of the form {"servers": [...]}.
+// The loaded servers are marked SourceFile.
 func LoadFile(path string) ([]ServerConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -163,6 +183,9 @@ func LoadFile(path string) ([]ServerConfig, error) {
 	}
 	if err := Validate(f.Servers); err != nil {
 		return nil, fmt.Errorf("upstreams: %s: %w", path, err)
+	}
+	for i := range f.Servers {
+		f.Servers[i].Source = SourceFile
 	}
 	return f.Servers, nil
 }
@@ -187,6 +210,13 @@ func Validate(servers []ServerConfig) error {
 		}
 		if s.Timeout < 0 {
 			errs = append(errs, fmt.Errorf("%s: timeout must be positive", where))
+		}
+		for _, hs := range []map[string]string{s.Headers, s.SecretValues} {
+			for k, v := range hs {
+				if !headerNamePattern.MatchString(k) || reservedHeaders[strings.ToLower(k)] || strings.ContainsAny(v, "\r\n") {
+					errs = append(errs, fmt.Errorf("%s: header %q is not allowed", where, k))
+				}
+			}
 		}
 		if err := s.Auth.validate(); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
@@ -216,6 +246,9 @@ func (s ServerConfig) header() http.Header {
 	}
 	for k, env := range s.SecretHeaders {
 		h.Set(k, os.Getenv(env))
+	}
+	for k, v := range s.SecretValues {
+		h.Set(k, v)
 	}
 	return h
 }
