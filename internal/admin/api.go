@@ -15,6 +15,7 @@ import (
 	"drawbridge/internal/cache"
 	"drawbridge/internal/secret"
 	"drawbridge/internal/servers"
+	"drawbridge/internal/skills"
 	"drawbridge/internal/store"
 	"drawbridge/internal/upstream"
 	"drawbridge/internal/webauth"
@@ -37,6 +38,8 @@ type Options struct {
 	SealProviderSecret func(id, secret string) []byte
 	// Audit records every change made through the API; nil records nothing.
 	Audit *audit.Recorder
+	// Skills lists the Agent Skills served, for tool sets; nil when none are configured.
+	Skills *skills.Catalog
 }
 
 // API serves /api/admin/.
@@ -213,6 +216,7 @@ func (a *API) routes() {
 	m.HandleFunc("DELETE /api/admin/servers/{name}", a.guard(access.ActionManageServers, a.deleteServer))
 	m.HandleFunc("GET /api/admin/tools", a.guard(access.ActionManageToolsets, a.searchTools))
 
+	m.HandleFunc("GET /api/admin/skills", a.guard(access.ActionManageToolsets, a.listSkills))
 	m.HandleFunc("GET /api/admin/toolsets", a.guard(access.ActionManageToolsets, a.listToolsets))
 	m.HandleFunc("POST /api/admin/toolsets", a.guard(access.ActionManageToolsets, a.saveToolset))
 	m.HandleFunc("PUT /api/admin/toolsets/{id}", a.guard(access.ActionManageToolsets, a.saveToolset))

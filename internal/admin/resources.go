@@ -167,6 +167,29 @@ func (a *API) searchTools(w http.ResponseWriter, r *http.Request, _ caller) {
 	writeJSON(w, http.StatusOK, map[string]any{"total": total, "items": all[offset:end]})
 }
 
+// --- skills ---
+
+type skillView struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Item        string   `json:"item"` // what to put in a tool set or policy
+	Files       []string `json:"files"`
+}
+
+func (a *API) listSkills(w http.ResponseWriter, _ *http.Request, _ caller) {
+	out := []skillView{}
+	if a.opts.Skills != nil {
+		for _, s := range a.opts.Skills.All() {
+			v := skillView{Name: s.Name, Description: s.Description(), Item: access.SkillResource(s.Name)}
+			for _, f := range s.Files {
+				v.Files = append(v.Files, f.Path)
+			}
+			out = append(out, v)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // --- tool sets ---
 
 func (a *API) listToolsets(w http.ResponseWriter, r *http.Request, _ caller) {
