@@ -18,32 +18,42 @@ const (
 	readyCheckTimeout = 2 * time.Second
 )
 
+// MCPPath is where the gateway serves MCP.
+const MCPPath = "/mcp"
+
 // Checker is a dependency whose health /readyz reports.
 type Checker interface {
 	Check(ctx context.Context) error
 }
 
-// MCPPath is where the gateway serves MCP.
-const MCPPath = "/mcp"
-
-// New builds the HTTP server. mcp may be nil when no MCP endpoint should be served.
-func New(addr string, logger *slog.Logger, version string, checks map[string]Checker, mcp http.Handler) *http.Server {
-	mux := http.NewServeMux()
+// Health registers /healthz (the process is up) and /readyz (dependencies answer).
+func Health(mux *http.ServeMux, logger *slog.Logger, version string, checks map[string]Checker) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version})
 	})
 	mux.HandleFunc("GET /readyz", readyHandler(logger, checks))
-	if mcp != nil {
-		mux.Handle(MCPPath, mcp)
-	}
+}
 
+// New builds the HTTP server.
+func New(addr string, logger *slog.Logger, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
+}
+
+// CrossOrigin rejects cross-site form posts (CSRF) using the browser's Sec-Fetch-Site
+// and Origin headers. bypass lists endpoints for non-browser clients, which carry no
+// cookies and are therefore not exposed to CSRF.
+func CrossOrigin(h http.Handler, bypass ...string) http.Handler {
+	cop := http.NewCrossOriginProtection()
+	for _, p := range bypass {
+		cop.AddInsecureBypassPattern(p)
+	}
+	return cop.Handler(h)
 }
 
 // readyHandler returns 200 only when every dependency answers; the body lists each one.

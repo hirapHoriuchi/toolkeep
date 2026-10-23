@@ -51,9 +51,10 @@ func TestEndpoints(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv := New(":0", logger, "test", tt.checks, nil)
+			mux := http.NewServeMux()
+			Health(mux, logger, "test", tt.checks)
 			rec := httptest.NewRecorder()
-			srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
 
 			if rec.Code != tt.wantStatus {
 				t.Errorf("status = %d, want %d", rec.Code, tt.wantStatus)
@@ -72,10 +73,33 @@ func TestEndpoints(t *testing.T) {
 }
 
 func TestReadyzRejectsPost(t *testing.T) {
-	srv := New(":0", slog.New(slog.NewTextHandler(io.Discard, nil)), "test", nil, nil)
+	mux := http.NewServeMux()
+	Health(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), "test", nil)
 	rec := httptest.NewRecorder()
-	srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/readyz", nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/readyz", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want 405", rec.Code)
+	}
+}
+
+func TestCrossOriginBlocksForeignPosts(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	h := CrossOrigin(ok, "POST /oauth/token")
+
+	post := func(path, site string) int {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Header.Set("Sec-Fetch-Site", site)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := post("/login/root", "cross-site"); code != http.StatusForbidden {
+		t.Errorf("cross-site form post: %d, want 403", code)
+	}
+	if code := post("/login/root", "same-origin"); code != http.StatusOK {
+		t.Errorf("same-origin post: %d", code)
+	}
+	if code := post("/oauth/token", "cross-site"); code != http.StatusOK {
+		t.Errorf("bypassed endpoint: %d", code)
 	}
 }
