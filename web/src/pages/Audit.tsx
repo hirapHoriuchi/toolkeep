@@ -1,0 +1,92 @@
+import { useEffect, useState } from "react";
+import { api, type AuditEvent } from "../api";
+import { t } from "../i18n";
+import { ErrorText, Page } from "../ui";
+
+const outcomes = ["", "ok", "denied", "failed"];
+
+// Audit pages backwards through the audit log, newest first.
+export function Audit() {
+  const [q, setQ] = useState("");
+  const [action, setAction] = useState("");
+  const [outcome, setOutcome] = useState("");
+  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function load(before?: number) {
+    setLoading(true);
+    try {
+      const page = await api.audit({ q, action, outcome, before });
+      setEvents((prev) => (before ? [...prev, ...page.events] : page.events));
+      setMore(page.more);
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Reload from the newest event whenever a filter changes, after a short pause in typing.
+  useEffect(() => {
+    const timer = setTimeout(() => void load(), 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, action, outcome]);
+
+  return (
+    <Page title={t("nav_audit")}>
+      <div className="filters">
+        <input className="search" placeholder={t("auditSearch")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="search" placeholder={t("auditAction")} value={action} onChange={(e) => setAction(e.target.value)} />
+        <select value={outcome} onChange={(e) => setOutcome(e.target.value)} aria-label={t("auditOutcome")}>
+          {outcomes.map((o) => (
+            <option key={o} value={o}>
+              {o || t("auditAll")}
+            </option>
+          ))}
+        </select>
+      </div>
+      <ErrorText error={error} />
+      {events.length === 0 ? (
+        <p className="muted">{loading ? t("loading") : t("none")}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("auditWhen")}</th>
+              <th>{t("auditWho")}</th>
+              <th>{t("auditWhat")}</th>
+              <th>{t("auditOutcome")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {events.map((e) => (
+              <tr key={e.id} className={e.outcome === "ok" ? "" : "dim"}>
+                <td className="small mono">{new Date(e.at).toLocaleString()}</td>
+                <td className="small">
+                  {e.actorEmail || "-"}
+                  {e.remote && <div className="muted mono">{e.remote}</div>}
+                </td>
+                <td className="small">
+                  <span className="mono">{e.action}</span> {e.target}
+                  {e.details != null && <div className="muted mono">{JSON.stringify(e.details)}</div>}
+                </td>
+                <td>
+                  <span className={"tag " + e.outcome}>{e.outcome}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {more && (
+        <button className="secondary" disabled={loading} onClick={() => load(events[events.length - 1].id)}>
+          {t("auditMore")}
+        </button>
+      )}
+    </Page>
+  );
+}

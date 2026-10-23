@@ -65,3 +65,6 @@ details summary { cursor: pointer; margin: 8px 0; color: var(--accent); }
   nav .me { margin: 0; }
   main { padding: 16px; }
 }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.filters .search { flex: 1 1 200px; margin: 0; }
+.tag.denied, .tag.failed { color: var(--danger); border-color: var(--danger); }

@@ -12,6 +12,7 @@ const en = {
   nav_policies: "Policies",
   nav_users: "Users",
   nav_providers: "Single sign-on",
+  nav_audit: "Audit log",
   add: "Add",
   edit: "Edit",
   save: "Save",
@@ -76,6 +77,15 @@ const en = {
   tenant: "Tenant ID (Microsoft)",
   redirectUri: "Register this redirect URI with the provider:",
   error: "Error",
+  // audit log
+  auditSearch: "Search people, actions and targets",
+  auditAction: "Action prefix, e.g. admin.",
+  auditAll: "All outcomes",
+  auditWhen: "When",
+  auditWho: "Who",
+  auditWhat: "What",
+  auditOutcome: "Outcome",
+  auditMore: "Older events",
 };
 
 type Key = keyof typeof en;
@@ -92,6 +102,7 @@ const ja: Partial<Record<Key, string>> = {
   nav_policies: "ポリシー",
   nav_users: "ユーザー",
   nav_providers: "シングルサインオン",
+  nav_audit: "監査ログ",
   add: "追加",
   edit: "編集",
   save: "保存",
@@ -148,6 +159,14 @@ const ja: Partial<Record<Key, string>> = {
   tenant: "テナント ID（Microsoft）",
   redirectUri: "このリダイレクト URI を ID プロバイダーに登録してください:",
   error: "エラー",
+  auditSearch: "人・操作・対象で検索",
+  auditAction: "操作の接頭辞（例: admin.）",
+  auditAll: "すべての結果",
+  auditWhen: "日時",
+  auditWho: "誰が",
+  auditWhat: "何を",
+  auditOutcome: "結果",
+  auditMore: "さらに古いイベント",
 };
 
 const lang = navigator.language.toLowerCase().startsWith("ja") ? "ja" : "en";

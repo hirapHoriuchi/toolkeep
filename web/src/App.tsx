@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentType } from "react";
 import { api } from "./api";
 import { t } from "./i18n";
 import { ErrorText, useLoad } from "./ui";
+import { Audit } from "./pages/Audit";
 import { Groups } from "./pages/Groups";
 import { Matrix } from "./pages/Matrix";
 import { Policies } from "./pages/Policies";
@@ -27,6 +28,7 @@ const routes: Route[] = [
   { path: "policies", label: "nav_policies", action: "admin:ManagePolicies", page: Policies },
   { path: "users", label: "nav_users", action: "admin:ManageUsers", page: Users },
   { path: "providers", label: "nav_providers", action: "admin:ManageSSO", page: Providers },
+  { path: "audit", label: "nav_audit", action: "admin:ViewAuditLog", page: Audit },
 ];
 
 function useHash(): string {
