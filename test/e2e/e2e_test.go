@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -199,5 +201,144 @@ func TestPoliciesLimitTools(t *testing.T) {
 	}
 	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fake__add", Arguments: map[string]any{"a": 1, "b": 1}}); err == nil {
 		t.Error("limited user called a tool outside the policy")
+	}
+}
+
+var connectLink = regexp.MustCompile(`open (\S+/connections/\S+/connect)`)
+
+// whoami calls server's whoami tool, or its connect placeholder while no one has
+// connected yet, and returns the text and whether it was an error.
+func whoami(t *testing.T, cs *mcp.ClientSession, server string) (string, bool) {
+	t.Helper()
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := server + "__drawbridge_connect"
+	for _, tool := range res.Tools {
+		if tool.Name == server+"__whoami" {
+			name = tool.Name
+		}
+	}
+	return call(t, cs, name, nil)
+}
+
+// waitForTool polls until the tool appears; the gateway lists a per-user server's tools
+// once someone has connected.
+func waitForTool(t *testing.T, cs *mcp.ClientSession, name string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		res, err := cs.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range res.Tools {
+			if tool.Name == name {
+				return
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("tool %s never appeared", name)
+}
+
+func TestPerUserOAuthConnection(t *testing.T) {
+	ctx := context.Background()
+	cs := connect(t)
+
+	// Not connected yet: the tool answers with the page to connect.
+	out, isErr := whoami(t, cs, "fakeauth")
+	m := connectLink.FindStringSubmatch(out)
+	if !isErr || m == nil {
+		t.Fatalf("before connecting: %q (isError=%v)", out, isErr)
+	}
+
+	browser := oauthflow.NewBrowser(seededUser)
+	page, err := browser.Visit(ctx, m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(page.Body, "fakeauth") || !strings.Contains(page.URL.Path, "/connections/callback") {
+		t.Fatalf("connect ended on %s: %.200s", page.URL, page.Body)
+	}
+
+	waitForTool(t, cs, "fakeauth__whoami")
+	first, isErr := call(t, cs, "fakeauth__whoami", nil)
+	if isErr || !strings.HasPrefix(first, "upstream-user-") {
+		t.Fatalf("after connecting: %q (isError=%v)", first, isErr)
+	}
+
+	// Disconnecting brings the connect link back.
+	if _, err := browser.Post(ctx, base(t)+"/connections/fakeauth/disconnect", url.Values{}); err != nil {
+		t.Fatal(err)
+	}
+	if out, isErr := call(t, cs, "fakeauth__whoami", nil); !isErr || !connectLink.MatchString(out) {
+		t.Errorf("after disconnecting: %q (isError=%v)", out, isErr)
+	}
+
+	// Reconnecting yields a fresh upstream identity.
+	if _, err := browser.Visit(ctx, m[1]); err != nil {
+		t.Fatal(err)
+	}
+	second, isErr := call(t, cs, "fakeauth__whoami", nil)
+	if isErr || second == first || !strings.HasPrefix(second, "upstream-user-") {
+		t.Errorf("after reconnecting: %q (first was %q)", second, first)
+	}
+}
+
+func TestUpstreamRevocationAsksToReconnect(t *testing.T) {
+	ctx := context.Background()
+	cs := connect(t)
+	browser := oauthflow.NewBrowser(seededUser)
+	if _, err := browser.Visit(ctx, base(t)+"/connections/fakeauth/connect"); err != nil {
+		t.Fatal(err)
+	}
+	waitForTool(t, cs, "fakeauth__whoami")
+	if _, isErr := call(t, cs, "fakeauth__whoami", nil); isErr {
+		t.Fatal("connected call failed")
+	}
+	// The user revokes access at the provider; the gateway must notice and ask again.
+	resp, err := http.Post("http://fakeupstream:9000/revoke-all", "text/plain", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if out, isErr := call(t, cs, "fakeauth__whoami", nil); !isErr || !connectLink.MatchString(out) {
+		t.Errorf("after upstream revocation: %q (isError=%v)", out, isErr)
+	}
+}
+
+func TestPersonalAPIKey(t *testing.T) {
+	ctx := context.Background()
+	cs := connect(t)
+	browser := oauthflow.NewBrowser(seededUser)
+	if _, err := browser.Visit(ctx, base(t)+"/connections"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := browser.Post(ctx, base(t)+"/connections/fakekey/headers", url.Values{"X-Api-Key": {"dummy-key-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(page.Body, "fakekey") {
+		t.Fatalf("settings page after saving: %.200s", page.Body)
+	}
+	waitForTool(t, cs, "fakekey__whoami")
+	if out, isErr := call(t, cs, "fakekey__whoami", nil); isErr || out != "key:dummy-key-1" {
+		t.Errorf("with key: %q (isError=%v)", out, isErr)
+	}
+	// JSON input replaces the value.
+	if _, err := browser.Post(ctx, base(t)+"/connections/fakekey/headers", url.Values{"json": {`{"X-Api-Key":"dummy-key-2"}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := call(t, cs, "fakekey__whoami", nil); out != "key:dummy-key-2" {
+		t.Errorf("after JSON update: %q", out)
+	}
+	// Headers outside the configured fields are never forwarded.
+	if _, err := browser.Post(ctx, base(t)+"/connections/fakekey/headers", url.Values{"json": {`{"X-Api-Key":"k","Host":"evil"}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := call(t, cs, "fakekey__whoami", nil); out != "key:k" {
+		t.Errorf("after extra header: %q", out)
 	}
 }
