@@ -3,12 +3,12 @@ package mcpproxy
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -17,12 +17,17 @@ import (
 	"drawbridge/internal/upstream"
 )
 
-// sessionIdleTimeout closes downstream sessions that send nothing for this long.
-const sessionIdleTimeout = 30 * time.Minute
+const (
+	// sessionIdleTimeout closes downstream sessions that send nothing for this long.
+	sessionIdleTimeout = 30 * time.Minute
+	// identityIdleTimeout drops the per-identity server of someone with no session and
+	// no activity for this long; it is rebuilt on their next connection.
+	identityIdleTimeout = sessionIdleTimeout + 5*time.Minute
+)
 
 // Caller forwards a tool call to an upstream server.
 type Caller interface {
-	CallTool(ctx context.Context, server, tool string, args json.RawMessage) (*mcp.CallToolResult, error)
+	CallTool(ctx context.Context, c upstream.Call) (*mcp.CallToolResult, error)
 }
 
 // Authorizer decides which tools a caller may see and call.
@@ -42,6 +47,8 @@ type Options struct {
 	Caller         Caller
 	Authorizer     Authorizer
 	// Identity returns the caller's identity for a request; nil means everyone is "".
+	// It must agree with the UserID the SDK sees in auth.TokenInfo, which is what binds
+	// an existing session to its owner.
 	Identity func(*http.Request) string
 	Logger   *slog.Logger
 }
@@ -52,15 +59,20 @@ type Options struct {
 type Gateway struct {
 	opts Options
 
-	mu      sync.RWMutex
+	mu      sync.RWMutex // guards catalog and servers; never held while syncing
 	catalog Catalog
 	servers map[string]*identityServer
 }
 
 type identityServer struct {
-	srv     *mcp.Server
+	srv      *mcp.Server
+	lastUsed atomic.Int64 // unix nanoseconds
+
+	mu      sync.Mutex                   // serializes syncs of this identity
 	exposed map[string][sha256.Size]byte // tool name -> fingerprint currently registered
 }
+
+func (s *identityServer) touch() { s.lastUsed.Store(time.Now().UnixNano()) }
 
 // New creates a Gateway with an empty catalog.
 func New(opts Options) *Gateway {
@@ -84,7 +96,6 @@ func (g *Gateway) Handler() http.Handler {
 func (g *Gateway) serverFor(r *http.Request) *mcp.Server {
 	id := g.opts.Identity(r)
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	s, ok := g.servers[id]
 	if !ok {
 		s = &identityServer{
@@ -96,7 +107,12 @@ func (g *Gateway) serverFor(r *http.Request) *mcp.Server {
 			exposed: map[string][sha256.Size]byte{},
 		}
 		g.servers[id] = s
-		g.syncLocked(id, s)
+	}
+	// Touch under g.mu so EvictIdle cannot remove a server that is being handed out.
+	s.touch()
+	g.mu.Unlock()
+	if !ok {
+		g.sync(id, s)
 	}
 	return s.srv
 }
@@ -104,25 +120,71 @@ func (g *Gateway) serverFor(r *http.Request) *mcp.Server {
 // SetCatalog replaces the set of available tools and updates every identity's server.
 func (g *Gateway) SetCatalog(c Catalog) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.catalog = c
+	targets := make(map[string]*identityServer, len(g.servers))
 	for id, s := range g.servers {
-		g.syncLocked(id, s)
+		targets[id] = s
+	}
+	g.mu.Unlock()
+	for id, s := range targets {
+		g.sync(id, s)
 	}
 }
 
 // Resync re-evaluates access for one identity, e.g. after its permissions changed.
 func (g *Gateway) Resync(identity string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if s, ok := g.servers[identity]; ok {
-		g.syncLocked(identity, s)
+	g.mu.RLock()
+	s, ok := g.servers[identity]
+	g.mu.RUnlock()
+	if ok {
+		g.sync(identity, s)
 	}
 }
 
-func (g *Gateway) syncLocked(id string, s *identityServer) {
+// ResyncAll re-evaluates access for every identity, e.g. after a group policy changed.
+func (g *Gateway) ResyncAll() {
+	g.mu.RLock()
+	c := g.catalog
+	g.mu.RUnlock()
+	g.SetCatalog(c)
+}
+
+// EvictIdle forgets identities with no open session that have been idle for longer than
+// identityIdleTimeout, so memory does not grow with everyone who ever connected.
+func (g *Gateway) EvictIdle() {
+	cutoff := time.Now().Add(-identityIdleTimeout).UnixNano()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for id, s := range g.servers {
+		if s.lastUsed.Load() > cutoff {
+			continue
+		}
+		if hasSessions(s.srv) {
+			continue
+		}
+		delete(g.servers, id)
+	}
+}
+
+func hasSessions(srv *mcp.Server) bool {
+	for range srv.Sessions() {
+		return true
+	}
+	return false
+}
+
+// sync brings one identity's registered tools in line with the latest catalog. It always
+// reads the current catalog, so concurrent syncs converge on the newest state.
+func (g *Gateway) sync(id string, s *identityServer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	g.mu.RLock()
+	c := g.catalog
+	g.mu.RUnlock()
+
 	want := make(map[string]Entry)
-	for name, e := range g.catalog {
+	for name, e := range c {
 		if g.opts.Authorizer.CanUseTool(id, e) {
 			want[name] = e
 		}
@@ -166,13 +228,17 @@ func (g *Gateway) handler(id, name string) mcp.ToolHandler {
 		// Re-check at call time: the client's tool list may predate a permission change.
 		g.mu.RLock()
 		e, ok := g.catalog[name]
-		allowed := ok && g.opts.Authorizer.CanUseTool(id, e)
+		if s := g.servers[id]; s != nil {
+			s.touch()
+		}
 		g.mu.RUnlock()
-		if !allowed {
+		if !ok || !g.opts.Authorizer.CanUseTool(id, e) {
 			return toolError(fmt.Sprintf("tool %q is not available to you", name)), nil
 		}
 
-		res, err := g.opts.Caller.CallTool(ctx, e.Server, e.Original, req.Params.Arguments)
+		res, err := g.opts.Caller.CallTool(ctx, upstream.Call{
+			Identity: id, Server: e.Server, Tool: e.Original, Arguments: req.Params.Arguments,
+		})
 		if err != nil {
 			g.opts.Logger.Warn("upstream tool call failed", "upstream", e.Server, "tool", e.Original, "err", err)
 			return toolError(describe(e.Server, err)), nil
@@ -181,15 +247,16 @@ func (g *Gateway) handler(id, name string) mcp.ToolHandler {
 	}
 }
 
-// describe turns an upstream failure into a message safe to show the user. Transport
-// details stay in the log because they can contain internal addresses.
+// describe turns an upstream failure into a message safe to show the user. Details stay
+// in the log: transport errors and upstream error messages can contain internal
+// addresses or credentials.
 func describe(server string, err error) string {
 	var rpcErr *jsonrpc.Error
 	switch {
 	case errors.Is(err, upstream.ErrTimeout):
 		return fmt.Sprintf("%s did not respond in time; try again later", server)
 	case errors.As(err, &rpcErr):
-		return fmt.Sprintf("%s returned an error: %s", server, rpcErr.Message)
+		return fmt.Sprintf("%s could not complete the request (error %d)", server, rpcErr.Code)
 	default:
 		return fmt.Sprintf("cannot connect to %s right now; try again later", server)
 	}

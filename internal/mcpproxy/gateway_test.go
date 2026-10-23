@@ -2,7 +2,6 @@ package mcpproxy
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,9 +22,9 @@ type fakeCaller struct {
 	text string
 }
 
-func (f *fakeCaller) CallTool(_ context.Context, server, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
+func (f *fakeCaller) CallTool(_ context.Context, c upstream.Call) (*mcp.CallToolResult, error) {
 	if f.got != nil {
-		f.got <- fmt.Sprintf("%s/%s %s", server, tool, args)
+		f.got <- fmt.Sprintf("%s:%s/%s %s", c.Identity, c.Server, c.Tool, c.Arguments)
 	}
 	if f.err != nil {
 		return nil, f.err
@@ -120,7 +119,7 @@ func TestListAndCall(t *testing.T) {
 	if res.IsError || text(res) != "pong" {
 		t.Errorf("result = %+v", res)
 	}
-	if got := <-caller.got; got != `beta/ping {"n":1}` {
+	if got := <-caller.got; got != `:beta/ping {"n":1}` {
 		t.Errorf("forwarded %q", got)
 	}
 }
@@ -132,7 +131,10 @@ func TestUpstreamErrorsBecomeToolErrors(t *testing.T) {
 	}{
 		"timeout":     {fmt.Errorf("%w after 1s", upstream.ErrTimeout), "did not respond in time"},
 		"unavailable": {fmt.Errorf("%w: dial tcp 10.0.0.1:443", upstream.ErrUnavailable), "cannot connect to alpha"},
-		"rpc error":   {fmt.Errorf("%w: %w", upstream.ErrUnavailable, &jsonrpc.Error{Code: -32602, Message: "bad query"}), "returned an error: bad query"},
+		"rpc error": {
+			fmt.Errorf("%w: %w", upstream.ErrUnavailable, &jsonrpc.Error{Code: -32602, Message: "dial tcp 10.0.0.1:443"}),
+			"could not complete the request (error -32602)",
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -208,3 +210,39 @@ func TestRemovedToolIsRejectedAtCallTime(t *testing.T) {
 
 // Compile-time check that the upstream pool satisfies Caller.
 var _ Caller = (*upstream.Pool)(nil)
+
+func TestIdentityIsPassedUpstream(t *testing.T) {
+	caller := &fakeCaller{got: make(chan string, 1), text: "ok"}
+	_, url := startGateway(t, caller, nil, map[string][]*mcp.Tool{"alpha": {objTool("a")}})
+	cs := connect(t, url, "user-1", nil)
+	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "alpha__a"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-caller.got; !strings.HasPrefix(got, "user-1:alpha/a") {
+		t.Errorf("forwarded %q", got)
+	}
+}
+
+func TestEvictIdle(t *testing.T) {
+	g, url := startGateway(t, &fakeCaller{text: "ok"}, nil, map[string][]*mcp.Tool{"alpha": {objTool("a")}})
+	cs := connect(t, url, "active", nil)
+	toolNames(t, cs)
+
+	g.mu.Lock()
+	g.servers["stale"] = &identityServer{srv: mcp.NewServer(g.opts.Implementation, nil)}
+	old := time.Now().Add(-2 * identityIdleTimeout).UnixNano()
+	g.servers["stale"].lastUsed.Store(old)
+	g.servers["active"].lastUsed.Store(old) // idle, but it still has an open session
+	g.mu.Unlock()
+
+	g.EvictIdle()
+
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if _, ok := g.servers["stale"]; ok {
+		t.Error("idle identity without sessions was kept")
+	}
+	if _, ok := g.servers["active"]; !ok {
+		t.Error("identity with an open session was evicted")
+	}
+}
