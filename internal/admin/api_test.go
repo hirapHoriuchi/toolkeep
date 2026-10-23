@@ -335,7 +335,7 @@ func TestServerRegistration(t *testing.T) {
 	// Moving the server elsewhere drops its secrets and its users' credentials, so
 	// neither is ever sent to the new destination.
 	user, _ := e.db.CreateUser(ctx, "conn@example.com", "")
-	if err := e.db.SaveConnection(ctx, store.Connection{UserID: user.ID, Server: "wiki", Kind: store.ConnectionHeaders, Secret: []byte("sealed")}); err != nil {
+	if err := e.db.SaveConnection(ctx, store.Connection{UserID: user.ID, Server: "wiki", Kind: store.ConnectionHeaders, Secret: []byte("sealed")}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if code := e.do(s, "PUT", "/api/admin/servers/wiki", map[string]any{"url": "https://elsewhere.test/mcp"}, nil); code != http.StatusOK {

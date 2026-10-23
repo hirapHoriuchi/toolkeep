@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -83,11 +84,13 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 
 // connectState travels in a sealed cookie between the redirect and the callback.
 type connectState struct {
-	UserID   string `json:"user_id"`
-	Server   string `json:"server"`
-	State    string `json:"state"`
-	Verifier string `json:"verifier"`
-	Exp      int64  `json:"exp"`
+	UserID string `json:"user_id"`
+	Server string `json:"server"`
+	// Generation is the server's generation when the flow started.
+	Generation int64  `json:"generation"`
+	State      string `json:"state"`
+	Verifier   string `json:"verifier"`
+	Exp        int64  `json:"exp"`
 }
 
 // perUserServer resolves the {server} path value to a per-user server the user may use.
@@ -121,7 +124,7 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 		s.opts.UI.Error(w, r, http.StatusBadGateway, "err.upstream")
 		return
 	}
-	st := connectState{UserID: u.ID, Server: cfg.Name, State: secret.NewToken(), Verifier: oauth2.GenerateVerifier(), Exp: time.Now().Add(connectTTL).Unix()}
+	st := connectState{UserID: u.ID, Server: cfg.Name, Generation: cfg.Generation, State: secret.NewToken(), Verifier: oauth2.GenerateVerifier(), Exp: time.Now().Add(connectTTL).Unix()}
 	data, _ := json.Marshal(st)
 	http.SetCookie(w, &http.Cookie{
 		Name: connectCookie, Value: base64.RawURLEncoding.EncodeToString(s.opts.Box.Seal(data, []byte(connectCookie))),
@@ -154,8 +157,10 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		s.opts.UI.Error(w, r, http.StatusBadRequest, "err.upstream")
 		return
 	}
+	// A flow started before the server's settings changed is abandoned: its code belongs
+	// to the old authorization server.
 	cfg, ok := s.servers.Config(st.Server)
-	if !ok || cfg.Auth.Type != upstream.AuthOAuthUser {
+	if !ok || cfg.Auth.Type != upstream.AuthOAuthUser || cfg.Generation != st.Generation {
 		s.opts.UI.Error(w, r, http.StatusBadRequest, "err.upstream")
 		return
 	}
@@ -186,7 +191,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		s.opts.UI.Error(w, r, http.StatusBadGateway, "err.upstream")
 		return
 	}
-	if err := s.store(r.Context(), u.ID, cfg.Name, store.ConnectionOAuth, tok, expiry(tok)); err != nil {
+	if err := s.store(r.Context(), u.ID, cfg, store.ConnectionOAuth, tok, expiry(tok)); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -196,12 +201,12 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	s.opts.UI.Render(w, r, http.StatusOK, "connected", ui.Page{Title: "conn.done", Data: map[string]string{"Server": cfg.Name}})
 }
 
-func (s *Service) store(ctx context.Context, userID, server, kind string, v any, exp *time.Time) error {
-	sealed, err := s.seal(userID, server, v)
+func (s *Service) store(ctx context.Context, userID string, cfg upstream.ServerConfig, kind string, v any, exp *time.Time) error {
+	sealed, err := s.seal(userID, cfg.Name, v)
 	if err != nil {
 		return err
 	}
-	return s.opts.Store.SaveConnection(ctx, store.Connection{UserID: userID, Server: server, Kind: kind, Secret: sealed, ExpiresAt: exp})
+	return s.opts.Store.SaveConnection(ctx, store.Connection{UserID: userID, Server: cfg.Name, Kind: kind, Secret: sealed, ExpiresAt: exp}, cfg.Generation)
 }
 
 // saveHeaders stores a user's own header values, from the form fields or from a JSON
@@ -239,7 +244,7 @@ func (s *Service) saveHeaders(w http.ResponseWriter, r *http.Request) {
 		}
 		clean[f.Header] = v
 	}
-	if err := s.store(r.Context(), u.ID, cfg.Name, store.ConnectionHeaders, clean, nil); err != nil {
+	if err := s.store(r.Context(), u.ID, cfg, store.ConnectionHeaders, clean, nil); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -265,6 +270,10 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrStaleServer) {
+		s.opts.UI.Error(w, r, http.StatusConflict, "err.upstream")
+		return
+	}
 	s.opts.Logger.Error("request failed", "path", r.URL.Path, "err", err)
 	s.opts.UI.Error(w, r, http.StatusInternalServerError, "err.generic")
 }

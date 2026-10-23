@@ -152,7 +152,7 @@ func (s *Service) register(ctx context.Context, cfg upstream.ServerConfig, issue
 	if resp.ClientSecret != "" {
 		rec.ClientSecret = s.opts.Box.Seal([]byte(resp.ClientSecret), []byte("upstream-client:"+cfg.Name))
 	}
-	saved, err := s.opts.Store.SaveUpstreamClient(ctx, rec)
+	saved, err := s.opts.Store.SaveUpstreamClient(ctx, rec, cfg.Generation)
 	if err != nil {
 		return err
 	}
