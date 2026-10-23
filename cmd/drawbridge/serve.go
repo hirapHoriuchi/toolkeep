@@ -105,16 +105,12 @@ func runServe(ctx context.Context) error {
 	gw := mcpproxy.New(mcpproxy.Options{
 		Implementation: impl, Caller: pool, Authorizer: rules, Identity: oauthserver.Identity,
 		ConnectURL: conns.ConnectURL, Logger: logger,
+		UserCatalog:   func(id string) mcpproxy.Catalog { return mcpproxy.BuildCatalog(pool.UserTools(id), logger) },
+		OnNewIdentity: pool.RefreshUser,
 	})
+	pool.OnUserToolsChanged(gw.Resync)
 	// The settings page lists the per-user servers a user may use at least one tool of.
-	conns.SetVisible(func(userID, srv string) bool {
-		for _, t := range pool.Tools()[srv] {
-			if rules.CanUseTool(userID, mcpproxy.Entry{Server: srv, Original: t.Name}) {
-				return true
-			}
-		}
-		return false
-	})
+	conns.SetVisible(rules.CanUseServer)
 	// Re-evaluate every connected user when the rules change; clients are told through
 	// notifications/tools/list_changed.
 	rules.OnChange(gw.ResyncAll)
