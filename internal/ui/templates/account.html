@@ -1,0 +1,22 @@
+{{define "content"}}
+<p class="muted">{{t .Lang "acct.signedin" .Data.Email}}</p>
+{{if .Data.Root}}
+<h2>{{t .Lang "acct.factors"}}</h2>
+{{if not .Data.Factors}}<p class="warn">{{t .Lang "acct.none"}}</p>{{end}}
+<ul class="list">
+{{range .Data.Factors}}
+<li><span>{{.Label}} <span class="muted">· {{if .LastUsed}}{{t $.Lang "acct.used" .LastUsed}}{{else}}{{t $.Lang "acct.never"}}{{end}}</span></span>
+<form method="post" action="/account/factors/{{.ID}}/delete"><button type="submit" class="danger">{{t $.Lang "action.del"}}</button></form></li>
+{{end}}
+</ul>
+<h2>{{t .Lang "acct.add"}}</h2>
+{{if .Data.KeysAvailable}}<a class="button secondary" href="/account/factors/webauthn">{{t .Lang "acct.addkey"}}</a>{{end}}
+<a class="button secondary" href="/account/factors/totp">{{t .Lang "acct.addtotp"}}</a>
+{{if not .Data.HasEmail}}
+<form method="post" action="/account/factors/email"><button type="submit" class="secondary">{{t .Lang "acct.addmail" .Data.Email}}</button></form>
+<p class="warn">{{t .Lang "acct.weak"}}</p>
+{{end}}
+<hr>
+{{end}}
+<form method="post" action="/logout"><button type="submit" class="secondary">{{t .Lang "action.out"}}</button></form>
+{{end}}

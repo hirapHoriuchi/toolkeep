@@ -1,0 +1,9 @@
+{{define "content"}}
+<p class="muted">{{t .Lang "key.intro"}}</p>
+<label for="label">{{t .Lang "field.label"}}</label>
+<input type="text" id="label" name="label" value="Security key" maxlength="64" required>
+<button type="button" id="webauthn-register" data-begin="/account/factors/webauthn/begin" data-finish="/account/factors/webauthn/finish">{{t .Lang "key.start"}}</button>
+<p class="error" id="webauthn-error" role="alert" hidden>{{t .Lang "err.key"}}</p>
+<a class="button secondary" href="/account">{{t .Lang "action.back"}}</a>
+<script src="/static/webauthn.js"></script>
+{{end}}

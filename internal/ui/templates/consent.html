@@ -1,0 +1,9 @@
+{{define "content"}}
+<p>{{t .Lang "consent.intro" .Data.Client}}</p>
+<p class="muted">{{t .Lang "consent.redirect" .Data.RedirectHost}}</p>
+<form method="post" action="/oauth/authorize">
+{{range $k, $v := .Data.Params}}<input type="hidden" name="{{$k}}" value="{{$v}}">
+{{end}}<button type="submit" name="decision" value="allow">{{t .Lang "consent.allow"}}</button>
+<button type="submit" name="decision" value="deny" class="secondary">{{t .Lang "consent.deny"}}</button>
+</form>
+{{end}}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{t .Lang .Title}} · Drawbridge</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2330;--muted:#5b6475;--line:#dde1e8;--accent:#2c5fd6;--accent-fg:#fff;--danger:#b42318;--warn-bg:#fff6e5;--warn:#8a5a00}
+@media (prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e8ebf1;--muted:#9aa3b2;--line:#2c3340;--accent:#6c95f5;--accent-fg:#0b1020;--danger:#f97066;--warn-bg:#2e2410;--warn:#f5c56b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:440px;margin:8vh auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px}
+.brand{font-weight:700;letter-spacing:.02em;color:var(--muted);margin:0 0 12px}
+h1{font-size:1.4rem;margin:0 0 12px}
+h2{font-size:1.05rem;margin:20px 0 8px}
+p{margin:0 0 16px}
+.muted{color:var(--muted);font-size:.92rem}
+.error{color:var(--danger);margin:0 0 16px}
+.warn{background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:10px 12px;font-size:.92rem}
+label{display:block;font-size:.92rem;margin:0 0 4px;color:var(--muted)}
+input[type=text],input[type=email],input[type=password]{width:100%;padding:10px 12px;margin:0 0 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+button,.button{display:block;width:100%;padding:10px 14px;margin:0 0 10px;border:0;border-radius:8px;background:var(--accent);color:var(--accent-fg);font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
+button.secondary,.button.secondary{background:transparent;color:var(--accent);border:1px solid var(--line)}
+button.danger{background:transparent;color:var(--danger);border:1px solid var(--line);width:auto;display:inline-block;padding:4px 10px;margin:0}
+ul.list{list-style:none;padding:0;margin:0 0 16px}
+ul.list li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all}
+img.qr{display:block;margin:0 auto 16px;width:200px;height:200px;background:#fff;padding:8px;border-radius:8px}
+hr{border:0;border-top:1px solid var(--line);margin:20px 0}
+</style>
+</head>
+<body>
+<main>
+<p class="brand">Drawbridge</p>
+<div class="card">
+<h1>{{t .Lang .Title}}</h1>
+{{if .Error}}<p class="error" role="alert">{{t .Lang .Error}}</p>{{end}}
+{{block "content" .}}{{end}}
+</div>
+</main>
+</body>
+</html>

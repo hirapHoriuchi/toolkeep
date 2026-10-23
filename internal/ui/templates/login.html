@@ -1,0 +1,12 @@
+{{define "content"}}
+{{range .Data.Providers}}
+<form method="post" action="/login/sso/{{.ID}}">
+<input type="hidden" name="next" value="{{$.Data.Next}}">
+<button type="submit">{{t $.Lang "login.sso" .Name}}</button>
+</form>
+{{else}}
+<p class="muted">{{t .Lang "login.none"}}</p>
+{{end}}
+<hr>
+<a class="button secondary" href="/login/root">{{t .Lang "login.root"}}</a>
+{{end}}

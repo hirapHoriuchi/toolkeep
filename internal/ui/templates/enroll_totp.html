@@ -1,0 +1,14 @@
+{{define "content"}}
+<p class="muted">{{t .Lang "totp.intro"}}</p>
+<img class="qr" src="{{.Data.QR}}" alt="">
+<p class="muted">{{t .Lang "totp.key"}}: <code>{{.Data.Secret}}</code></p>
+<form method="post" action="/account/factors/totp">
+<input type="hidden" name="enrollment" value="{{.Data.Enrollment}}">
+<label for="label">{{t .Lang "field.label"}}</label>
+<input type="text" id="label" name="label" value="{{.Data.Label}}" maxlength="64" required>
+<label for="code">{{t .Lang "field.code"}}</label>
+<input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+<button type="submit">{{t .Lang "action.save"}}</button>
+</form>
+<a class="button secondary" href="/account">{{t .Lang "action.back"}}</a>
+{{end}}

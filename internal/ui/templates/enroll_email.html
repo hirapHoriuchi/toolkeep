@@ -1,0 +1,10 @@
+{{define "content"}}
+<p class="muted">{{t .Lang "mfa.sent"}}</p>
+<p class="warn">{{t .Lang "acct.weak"}}</p>
+<form method="post" action="/account/factors/email/confirm">
+<label for="code">{{t .Lang "field.code"}}</label>
+<input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
+<button type="submit">{{t .Lang "action.save"}}</button>
+</form>
+<a class="button secondary" href="/account">{{t .Lang "action.back"}}</a>
+{{end}}

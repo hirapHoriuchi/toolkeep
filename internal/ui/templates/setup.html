@@ -1,0 +1,14 @@
+{{define "content"}}
+<p class="muted">{{t .Lang "setup.intro"}}</p>
+<form method="post" action="/setup">
+<label for="token">{{t .Lang "field.token"}}</label>
+<input type="password" id="token" name="token" autocomplete="off" required>
+<label for="email">{{t .Lang "field.email"}}</label>
+<input type="email" id="email" name="email" value="{{.Data.Email}}" autocomplete="email" required>
+<label for="password">{{t .Lang "field.pass"}}</label>
+<input type="password" id="password" name="password" autocomplete="new-password" minlength="12" required>
+<label for="password2">{{t .Lang "field.pass2"}}</label>
+<input type="password" id="password2" name="password2" autocomplete="new-password" minlength="12" required>
+<button type="submit">{{t .Lang "action.next"}}</button>
+</form>
+{{end}}
