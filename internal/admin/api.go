@@ -256,6 +256,7 @@ func (a *API) routes() {
 	m.HandleFunc("GET /api/admin/users", a.guard(access.ActionManageUsers, a.listUsers))
 	m.HandleFunc("POST /api/admin/users", a.guard(access.ActionManageUsers, a.addUser))
 	m.HandleFunc("PATCH /api/admin/users/{id}", a.guard(access.ActionManageUsers, a.updateUser))
+	m.HandleFunc("POST /api/admin/users/{id}/password-link", a.guard(access.ActionManageUsers, a.sendPasswordLink))
 	m.HandleFunc("GET /api/admin/users/{id}/access", a.guard(access.ActionManageUsers, a.userAccess))
 	m.HandleFunc("GET /api/admin/users/{id}/tokens", a.guard(access.ActionManageUsers, a.userTokens))
 	m.HandleFunc("POST /api/admin/users/{id}/tokens", a.guard(access.ActionIssueTokens, a.issueUserToken))
