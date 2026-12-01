@@ -68,7 +68,7 @@ func runServe(ctx context.Context) error {
 			return err
 		}
 	} else {
-		logger.Warn("e-mail is not configured; e-mail codes and root sign-in notices are unavailable")
+		logger.Warn("e-mail is not configured; e-mail codes, password invitations and resets, and security notices are unavailable")
 	}
 	pages, err := ui.New(logger)
 	if err != nil {

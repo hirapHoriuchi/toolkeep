@@ -1,13 +1,13 @@
 # Drawbridge
 
 An MCP gateway with IAM-style access control. People add **one URL** to their MCP
-client, sign in **once** with your company's single sign-on, and see only the MCP
-servers, tools and Agent Skills they are allowed to use. Engineers manage everything
+client, sign in **once** with your company's single sign-on (or a password and a second
+factor), and see only the MCP servers, tools and Agent Skills they are allowed to use. Engineers manage everything
 else: upstream servers, groups, tool sets and policies.
 
 ```
 Claude Code / Claude Desktop / any MCP client
-        │  one URL, one OAuth sign-in (your SSO)
+        │  one URL, one OAuth sign-in (your SSO, or password + second factor)
         ▼
    ┌──────────────────────────── Drawbridge ────────────────────────────┐
    │ OAuth 2.1 server · per-user tool lists · policies · audit log      │
@@ -22,9 +22,10 @@ Claude Code / Claude Desktop / any MCP client
 
 - **One connection.** Users never copy API keys or tokens. The gateway is an OAuth
   authorization server that MCP clients discover on their own; sign-in goes through
-  Google, Microsoft Entra ID or any OpenID Connect provider. Where OAuth sign-in is not
-  an option, an administrator issues the user a personal access token: the client then
-  needs only the gateway's URL and the token, which always expires and can be revoked.
+  Google, Microsoft Entra ID or any OpenID Connect provider, or, for organisations
+  without one, an invited password with a required second factor. Where OAuth sign-in
+  is not an option, an administrator issues the user a personal access token: the client
+  then needs only the gateway's URL and the token, which always expires and can be revoked.
 - **Fine-grained, explainable access.** Groups (who) × tool sets (what) × policies
   (Allow / Deny, Deny wins) decide every tool and skill. A matrix view grants tool sets
   to groups with one click; reverse lookups answer "what can Ann use?" and "who can call

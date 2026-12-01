@@ -5,7 +5,7 @@ notifications between replicas, so it can be restarted at any time.
 
 ```
             ┌───────────────────────────── drawbridge ─────────────────────────────┐
- browser ──▶│ webauth      setup, root sign-in + second factor, SSO (OIDC)         │
+ browser ──▶│ webauth      setup, password + second factor, SSO (OIDC), invites    │
             │ oauthserver  OAuth 2.1 authorization server for MCP clients          │
  MCP     ──▶│ mcpproxy     /mcp: one MCP server per user, holding only their tools │──▶ upstream
  client     │ access       policy engine (in-memory snapshot)                      │    MCP servers
@@ -27,7 +27,8 @@ notifications between replicas, so it can be restarted at any time.
 2. It reads the authorization-server metadata (RFC 8414) and registers itself, by
    dynamic registration (RFC 7591) or a client ID metadata document.
 3. It opens the browser at `/oauth/authorize` with PKCE (S256, required) and the
-   resource indicator (RFC 8707). The user signs in through SSO and consents once.
+   resource indicator (RFC 8707). The user signs in (SSO, or password and second
+   factor) and consents once.
 4. The client receives an opaque access token (1 hour) and a rotating refresh token.
    Tokens are stored only as hashes; a reused refresh token revokes its whole family.
 5. Every MCP request is verified against the database, so disabling a user or revoking
@@ -72,9 +73,16 @@ time: default deny, any Deny wins.
 
 - **SSO**: OpenID Connect with Google, Microsoft Entra ID or any provider. Accounts are
   bound to the provider's immutable issuer and subject; Entra guests are refused.
-- **Root**: password (Argon2id) plus a second factor (e-mail code, TOTP or security
-  key), with separate lockouts for passwords and codes, and an e-mail notice on every
+- **Password**: root, and users an administrator invited, sign in with a password
+  (Argon2id) plus a required second factor (e-mail code, TOTP or security key), with
+  separate lockouts for passwords and codes. Root also gets an e-mail notice on every
   sign-in.
+- **Invitations and resets**: nobody signs up. An administrator registers a user and
+  sends an invitation; its one-time link (72 hours) lets the user choose a password,
+  after which they must register a second factor. A user with a password can ask for a
+  reset link (1 hour) from the sign-in page; the answer is the same for every address,
+  and the link never replaces the second factor. Links go only to the user's mailbox and
+  are never shown to administrators. Root's password is reset from the shell only.
 - Browser sessions are server-side, rotated on sign-in, and cross-origin requests are
   refused.
 
