@@ -11,11 +11,35 @@ export function Users() {
   const [tokensOf, setTokensOf] = useState<User | null>(null);
   const [filter, setFilter] = useState("");
   const [err, setErr] = useState("");
+  const [notice, setNotice] = useState("");
   const groupName = (id: string) => dir.data?.groups.find((g) => g.ID === id)?.Name ?? id;
   const shown = (users.data ?? []).filter((u) => (u.email + " " + u.displayName).toLowerCase().includes(filter.toLowerCase()));
+  const sendLink = async (u: User) => {
+    setNotice("");
+    let purpose = "";
+    const sent = await run(async () => (purpose = (await api.sendPasswordLink(u.id)).purpose), setErr);
+    if (sent) {
+      setNotice(t(purpose === "reset" ? "resetSent" : "inviteSent").replace("{email}", u.email));
+      users.reload();
+    }
+  };
+  const resetFactors = async (u: User) => {
+    setNotice("");
+    const ok = await confirmAction({
+      title: t("resetFactorsTitle").replace("{email}", u.email),
+      body: <p>{t("confirmResetFactors").replace("{email}", u.email)}</p>,
+      confirmLabel: t("resetFactors"),
+      danger: true,
+    });
+    if (!ok) return;
+    if (await run(() => api.updateUser(u.id, { resetFactors: true }), setErr)) {
+      setNotice(t("factorsReset").replace("{email}", u.email));
+    }
+  };
   return (
     <Page title={t("nav_users")} actions={<button onClick={() => setAdding(true)}>{t("add")}</button>}>
       <ErrorText error={users.error || err} />
+      {notice && <p className="note">{notice}</p>}
       <input className="search" placeholder={t("search")} value={filter} onChange={(e) => setFilter(e.target.value)} />
       <table>
         <thead>
@@ -29,7 +53,9 @@ export function Users() {
           {shown.map((u) => (
             <tr key={u.id} className={u.disabled ? "dim" : ""}>
               <td>
-                {u.email} {u.root && <span className="tag">{t("root")}</span>} {u.disabled && <span className="tag">{t("disabled")}</span>}
+                {u.email} {u.root && <span className="tag">{t("root")}</span>} {u.disabled && <span className="tag">{t("disabled")}</span>}{" "}
+                {u.password === "set" && !u.root && <span className="tag">{t("passwordSet")}</span>}
+                {u.password === "invited" && <span className="tag">{t("passwordInvited")}</span>}
                 <div className="muted small">{u.displayName}</div>
               </td>
               <td className="small">{u.groups.map(groupName).join(", ")}</td>
@@ -45,6 +71,16 @@ export function Users() {
                     <button className="secondary" onClick={async () => (await confirmUnlink(u)) && (await run(() => api.updateUser(u.id, { unlinkSSO: true }), setErr)) && users.reload()}>
                       {t("unlink")}
                     </button>
+                    {!u.disabled && (
+                      <button className="secondary" onClick={() => sendLink(u)}>
+                        {u.password === "set" ? t("sendReset") : t("sendInvite")}
+                      </button>
+                    )}
+                    {u.password === "set" && (
+                      <button className="danger" onClick={() => resetFactors(u)}>
+                        {t("resetFactors")}
+                      </button>
+                    )}
                     <button
                       className={u.disabled ? "secondary" : "danger"}
                       onClick={async () =>
@@ -76,6 +112,7 @@ const confirmUnlink = (u: User) =>
 function AddUser({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [invite, setInvite] = useState(false);
   const [err, setErr] = useState("");
   return (
     <Modal title={t("add")} onClose={onClose}>
@@ -86,8 +123,12 @@ function AddUser({ onClose, onSaved }: { onClose: () => void; onSaved: () => voi
       <Field label={t("displayName")}>
         <input value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
+      <label className="check">
+        <input type="checkbox" checked={invite} onChange={(e) => setInvite(e.target.checked)} /> {t("invite")}
+      </label>
+      <p className="muted small">{t("inviteHelp")}</p>
       <div className="buttons">
-        <button onClick={async () => (await run(() => api.addUser(email, name), setErr)) && onSaved()}>{t("save")}</button>
+        <button onClick={async () => (await run(() => api.addUser(email, name, invite), setErr)) && onSaved()}>{t("save")}</button>
         <button className="secondary" onClick={onClose}>
           {t("cancel")}
         </button>

@@ -88,6 +88,8 @@ export interface User {
   root: boolean;
   disabled: boolean;
   groups: string[];
+  /** "set": signs in with a password; "invited": an invitation is pending; "": neither. */
+  password: "" | "set" | "invited";
 }
 
 /** A personal access token, without the token itself. */
@@ -228,8 +230,10 @@ export const api = {
   setAttachment: (a: Attachment, attached: boolean) => call<void>("PUT", "/attachments", { ...a, attached }),
 
   users: () => call<User[]>("GET", "/users"),
-  addUser: (email: string, displayName: string) => call<{ id: string }>("POST", "/users", { email, displayName }),
-  updateUser: (id: string, patch: { disabled?: boolean; unlinkSSO?: boolean }) =>
+  addUser: (email: string, displayName: string, invite: boolean) =>
+    call<{ id: string }>("POST", "/users", { email, displayName, invite }),
+  sendPasswordLink: (id: string) => call<{ purpose: "invite" | "reset" }>("POST", "/users/" + enc(id) + "/password-link"),
+  updateUser: (id: string, patch: { disabled?: boolean; unlinkSSO?: boolean; resetFactors?: boolean }) =>
     call<void>("PATCH", "/users/" + enc(id), patch),
   userAccess: (id: string) =>
     call<{ tools: { server: string; tool: string; allowedBy: string[] }[]; perUserServers: string[] | null }>(
