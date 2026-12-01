@@ -64,9 +64,20 @@ func (s *Store) PasswordLinkFor(ctx context.Context, tokenHash []byte) (Password
 	return l, err
 }
 
+// signOutEverywhere ends a user's browser sessions and revokes every OAuth grant, so
+// MCP clients must sign in again too.
+func signOutEverywhere(ctx context.Context, tx pgx.Tx, userID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM web_sessions WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, userID)
+	return err
+}
+
 // SetPasswordWithToken consumes a one-time link and sets the user's password, in one
 // transaction. It clears the password lockout (not the second-factor one) and signs the
-// user out everywhere. It returns ErrNotFound if the link is unknown, used or expired.
+// user out everywhere, browsers and MCP clients alike. It returns ErrNotFound if the
+// link is unknown, used or expired.
 func (s *Store) SetPasswordWithToken(ctx context.Context, tokenHash []byte, passwordHash string) (PasswordLink, error) {
 	var l PasswordLink
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -89,15 +100,15 @@ func (s *Store) SetPasswordWithToken(ctx context.Context, tokenHash []byte, pass
 			l.User.ID, passwordHash); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM web_sessions WHERE user_id = $1`, l.User.ID)
-		return err
+		return signOutEverywhere(ctx, tx, l.User.ID)
 	})
 	return l, err
 }
 
 // ResetFactors removes every second factor of a user other than root, with pending
-// e-mail codes, the second-factor lockout and all browser sessions. The user's next
-// password sign-in then asks for a new factor. Root is reset from the server shell.
+// e-mail codes and the second-factor lockout, and signs the user out everywhere. The
+// user's next password sign-in then asks for a new factor. Root is reset from the
+// server shell.
 func (s *Store) ResetFactors(ctx context.Context, userID string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var isRoot bool
@@ -111,14 +122,13 @@ func (s *Store) ResetFactors(ctx context.Context, userID string) error {
 		for _, q := range []string{
 			`DELETE FROM mfa_factors WHERE user_id = $1`,
 			`DELETE FROM email_otps WHERE user_id = $1`,
-			`DELETE FROM web_sessions WHERE user_id = $1`,
 			`UPDATE password_credentials SET mfa_failed_attempts = 0, mfa_locked_until = NULL, updated_at = now() WHERE user_id = $1`,
 		} {
 			if _, err := tx.Exec(ctx, q, userID); err != nil {
 				return err
 			}
 		}
-		return nil
+		return signOutEverywhere(ctx, tx, userID)
 	})
 }
 

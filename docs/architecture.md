@@ -81,7 +81,9 @@ time: default deny, any Deny wins.
   sends an invitation; its one-time link (72 hours) lets the user choose a password,
   after which they must register a second factor. A user with a password can ask for a
   reset link (1 hour) from the sign-in page; the answer is the same for every address,
-  and the link never replaces the second factor. Links go only to the user's mailbox and
+  and the link never replaces the second factor. Choosing a new password, or an
+  administrator resetting the second factors, signs the user out of browsers and MCP
+  clients. Links go only to the user's mailbox and
   are never shown to administrators. Root's password is reset from the shell only.
 - Browser sessions are server-side, rotated on sign-in, and cross-origin requests are
   refused.
