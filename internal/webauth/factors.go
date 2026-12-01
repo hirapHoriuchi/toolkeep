@@ -48,11 +48,16 @@ func (s *Service) accountPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := cur.User
+	password, err := s.hasPassword(r, u)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	data := map[string]any{
-		"Email": u.Email, "Root": u.IsRoot, "KeysAvailable": s.webauthn != nil,
+		"Email": u.Email, "Root": u.IsRoot, "Password": password, "KeysAvailable": s.webauthn != nil,
 		"Admin": cur.Session.State == store.SessionAuthenticated && s.isAdmin != nil && s.isAdmin(u),
 	}
-	if u.IsRoot {
+	if password {
 		factors, err := s.opts.Store.Factors(r.Context(), u.ID)
 		if err != nil {
 			s.fail(w, r, err)
@@ -74,16 +79,20 @@ func (s *Service) accountPage(w http.ResponseWriter, r *http.Request) {
 	s.opts.UI.Render(w, r, http.StatusOK, "account", ui.Page{Title: "acct.title", Data: data})
 }
 
-// factorSession returns root's session if it may change second factors now. An
-// enrollment session may add the first factor. An authenticated session must have passed
-// a second factor within reauthWindow; otherwise it is sent to re-confirm, so a stolen
-// session cannot quietly replace root's factors.
+// factorSession returns a password user's session if it may change second factors now.
+// An enrollment session may add the first factor. An authenticated session must have
+// passed a second factor within reauthWindow; otherwise it is sent to re-confirm, so a
+// stolen session cannot quietly replace the user's factors. Users who sign in through an
+// identity provider have no factors here.
 func (s *Service) factorSession(w http.ResponseWriter, r *http.Request) (Signed, bool) {
 	cur, ok := s.signedIn(w, r)
 	if !ok {
 		return Signed{}, false
 	}
-	if !cur.User.IsRoot {
+	if has, err := s.hasPassword(r, cur.User); err != nil {
+		s.fail(w, r, err)
+		return Signed{}, false
+	} else if !has {
 		s.opts.UI.Error(w, r, http.StatusForbidden, "err.notfound")
 		return Signed{}, false
 	}
@@ -105,8 +114,8 @@ func (s *Service) factorSession(w http.ResponseWriter, r *http.Request) (Signed,
 // factorAdded finishes adding a factor. The first factor upgrades an enrollment session
 // to an authenticated one under a new token and ends every other enrollment session.
 func (s *Service) factorAdded(w http.ResponseWriter, r *http.Request, cur Signed, kind string) bool {
-	s.opts.Logger.Warn("root added a second factor", "kind", kind)
-	s.record(r, cur.User, "", "auth.factor.add", kind, audit.OK, true)
+	s.opts.Logger.Warn("second factor added", "user", cur.User.ID, "kind", kind)
+	s.record(r, cur.User, "", "auth.factor.add", kind, audit.OK, cur.User.IsRoot)
 	if cur.Session.State != store.SessionEnrollment {
 		return true
 	}
@@ -136,10 +145,15 @@ func (s *Service) deleteFactor(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.fail(w, r, err)
 	default:
-		s.opts.Logger.Warn("root removed a second factor", "factor", r.PathValue("id"))
-		s.record(r, cur.User, "", "auth.factor.remove", r.PathValue("id"), audit.OK, true)
-		s.notifyRoot(cur.User.Email, "Drawbridge: a root second factor was removed",
-			"A second factor was removed from the root account. If this was not you, reset root from the server shell.\n")
+		s.opts.Logger.Warn("second factor removed", "user", cur.User.ID, "factor", r.PathValue("id"))
+		s.record(r, cur.User, "", "auth.factor.remove", r.PathValue("id"), audit.OK, cur.User.IsRoot)
+		if cur.User.IsRoot {
+			s.notifyUser(cur.User.Email, "Drawbridge: a root second factor was removed",
+				"A second factor was removed from the root account. If this was not you, reset root from the server shell.\n")
+		} else {
+			s.notifyUser(cur.User.Email, "Drawbridge: a second factor was removed",
+				"A second factor was removed from your Drawbridge account. If this was not you, tell an administrator at once.\n")
+		}
 		http.Redirect(w, r, "/account", http.StatusSeeOther)
 	}
 }
@@ -492,7 +506,7 @@ func (s *Service) mfaWebAuthnFinish(m mfaMode) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		cred, err := s.opts.Store.RootCredential(r.Context(), cur.User.ID)
+		cred, err := s.opts.Store.PasswordCredential(r.Context(), cur.User.ID)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -520,8 +534,8 @@ func (s *Service) mfaWebAuthnFinish(m mfaMode) http.HandlerFunc {
 				s.fail(w, r, rerr)
 				return
 			}
-			s.opts.Logger.Warn("root second-factor check failed: security key", "err", err)
-			s.record(r, cur.User, "", "auth.root.mfa", "security key", audit.Denied, false)
+			s.opts.Logger.Warn("second-factor check failed: security key", "user", cur.User.ID, "err", err)
+			s.record(r, cur.User, "", "auth.mfa", "security key", audit.Denied, false)
 			http.Error(w, "verification failed", http.StatusUnauthorized)
 			return
 		}

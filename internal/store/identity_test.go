@@ -98,7 +98,7 @@ func TestLockoutsAreIndependent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c, _ := s.RootCredential(ctx, root.ID)
+	c, _ := s.PasswordCredential(ctx, root.ID)
 	if c.MFALockedUntil == nil || time.Until(*c.MFALockedUntil) < 50*time.Minute || c.LockedUntil != nil {
 		t.Fatalf("after 3 code failures: %+v", c)
 	}
@@ -106,19 +106,19 @@ func TestLockoutsAreIndependent(t *testing.T) {
 	if err := s.ResetPasswordFailures(ctx, root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := s.RootCredential(ctx, root.ID); c.MFALockedUntil == nil {
+	if c, _ := s.PasswordCredential(ctx, root.ID); c.MFALockedUntil == nil {
 		t.Error("password success cleared the second-factor lockout")
 	}
 	for range 3 {
 		_ = s.RecordPasswordFailure(ctx, root.ID, testLockout)
 	}
-	if c, _ := s.RootCredential(ctx, root.ID); c.LockedUntil == nil {
+	if c, _ := s.PasswordCredential(ctx, root.ID); c.LockedUntil == nil {
 		t.Error("password lockout not applied")
 	}
 	if err := s.ResetAllFailures(ctx, root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := s.RootCredential(ctx, root.ID); c.LockedUntil != nil || c.MFALockedUntil != nil {
+	if c, _ := s.PasswordCredential(ctx, root.ID); c.LockedUntil != nil || c.MFALockedUntil != nil {
 		t.Errorf("full sign-in did not clear lockouts: %+v", c)
 	}
 }
@@ -342,7 +342,7 @@ func TestResetRoot(t *testing.T) {
 	if _, err := s.ResetRoot(ctx, "new-hash", true); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := s.RootCredential(ctx, root.ID)
+	c, _ := s.PasswordCredential(ctx, root.ID)
 	if c.PasswordHash != "new-hash" || c.MFALockedUntil != nil {
 		t.Errorf("credential after reset: %+v", c)
 	}
