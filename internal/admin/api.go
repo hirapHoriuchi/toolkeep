@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"drawbridge/internal/access"
 	"drawbridge/internal/audit"
@@ -40,6 +41,17 @@ type Options struct {
 	Audit *audit.Recorder
 	// Skills lists the Agent Skills served, for tool sets; nil when none are configured.
 	Skills *skills.Catalog
+	// Tokens issues personal access tokens; nil turns issuing off.
+	Tokens Tokens
+}
+
+// Tokens issues personal access tokens (a *tokens.Service).
+type Tokens interface {
+	Enabled() bool
+	MCPURL() string
+	Days() []int
+	Issue(ctx context.Context, userID, name string, days int) (store.PersonalToken, string, error)
+	Expiry(store.PersonalToken) time.Time
 }
 
 // API serves /api/admin/.
@@ -83,16 +95,22 @@ func (s *statusRecorder) WriteHeader(code int) {
 }
 
 // auditAction names a change after its route: "PUT /api/admin/groups/{id}" becomes
-// "admin.groups.update".
+// "admin.groups.update", and "DELETE /api/admin/users/{id}/tokens/{token}" becomes
+// "admin.users.tokens.delete".
 func auditAction(r *http.Request) string {
 	verb := map[string]string{http.MethodPost: "create", http.MethodPut: "update", http.MethodPatch: "update", http.MethodDelete: "delete"}[r.Method]
-	parts := strings.Split(strings.TrimPrefix(strings.TrimPrefix(r.Pattern, r.Method+" "), "/api/admin/"), "/")
-	return "admin." + parts[0] + "." + verb
+	var names []string
+	for _, p := range strings.Split(strings.TrimPrefix(strings.TrimPrefix(r.Pattern, r.Method+" "), "/api/admin/"), "/") {
+		if !strings.HasPrefix(p, "{") {
+			names = append(names, p)
+		}
+	}
+	return "admin." + strings.Join(names, ".") + "." + verb
 }
 
 func pathTarget(r *http.Request) string {
 	var parts []string
-	for _, k := range []string{"name", "id", "server", "tool"} {
+	for _, k := range []string{"name", "id", "server", "tool", "token"} {
 		if v := r.PathValue(k); v != "" {
 			parts = append(parts, v)
 		}
@@ -238,6 +256,9 @@ func (a *API) routes() {
 	m.HandleFunc("POST /api/admin/users", a.guard(access.ActionManageUsers, a.addUser))
 	m.HandleFunc("PATCH /api/admin/users/{id}", a.guard(access.ActionManageUsers, a.updateUser))
 	m.HandleFunc("GET /api/admin/users/{id}/access", a.guard(access.ActionManageUsers, a.userAccess))
+	m.HandleFunc("GET /api/admin/users/{id}/tokens", a.guard(access.ActionManageUsers, a.userTokens))
+	m.HandleFunc("POST /api/admin/users/{id}/tokens", a.guard(access.ActionIssueTokens, a.issueUserToken))
+	m.HandleFunc("DELETE /api/admin/users/{id}/tokens/{token}", a.guard(access.ActionManageUsers, a.revokeUserToken))
 	m.HandleFunc("GET /api/admin/tool-access/{server}/{tool}", a.guard(access.ActionManageUsers, a.toolAccess))
 
 	m.HandleFunc("GET /api/admin/audit", a.guard(access.ActionViewAuditLog, a.listAudit))

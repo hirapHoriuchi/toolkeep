@@ -23,6 +23,7 @@ import (
 	"drawbridge/internal/servers"
 	"drawbridge/internal/store"
 	"drawbridge/internal/testutil/testdb"
+	"drawbridge/internal/tokens"
 	"drawbridge/internal/ui"
 	"drawbridge/internal/upstream"
 	"drawbridge/internal/webauth"
@@ -31,10 +32,11 @@ import (
 var ctx = context.Background()
 
 type env struct {
-	t     *testing.T
-	db    *store.Store
-	rules *access.Engine
-	url   string
+	t      *testing.T
+	db     *store.Store
+	rules  *access.Engine
+	tokens *tokens.Service
+	url    string
 }
 
 func newEnv(t *testing.T) *env {
@@ -63,13 +65,14 @@ func newEnv(t *testing.T) *env {
 	done := make(chan struct{})
 	go func() { recorder.Run(rctx); close(done) }()
 	t.Cleanup(func() { stop(); <-done })
+	personal := tokens.New(tokens.Options{Store: db, MCPURL: "http://gw.test/mcp", MaxAge: 90 * 24 * time.Hour, Logger: logger})
 	api := admin.New(admin.Options{
 		Store: db, Box: box, Auth: web, Rules: rules, Registry: reg, Pool: pool, Logger: logger,
-		SealProviderSecret: web.SealProviderSecret, Audit: recorder,
+		SealProviderSecret: web.SealProviderSecret, Audit: recorder, Tokens: personal,
 	})
 	ts := httptest.NewServer(api)
 	t.Cleanup(ts.Close)
-	return &env{t: t, db: db, rules: rules, url: ts.URL}
+	return &env{t: t, db: db, rules: rules, tokens: personal, url: ts.URL}
 }
 
 // session signs a user in and returns their session cookie value.
@@ -480,5 +483,159 @@ func TestAuditLog(t *testing.T) {
 	_ = e.rules.Reload(ctx)
 	if code := e.do(e.session(u), "GET", "/api/admin/audit", nil, nil); code != http.StatusForbidden {
 		t.Errorf("audit without admin:ViewAuditLog: %d", code)
+	}
+}
+
+// grant attaches a policy allowing actions on the admin resource to a user.
+func (e *env) grant(u store.User, policy string, actions ...string) {
+	e.t.Helper()
+	doc, _ := json.Marshal(map[string]any{"statements": []map[string]any{{"effect": "Allow", "actions": actions, "resources": []string{"mgw:admin"}}}})
+	err := e.db.ApplyAccess(ctx, store.AccessConfig{
+		Policies:    []store.PolicyConfig{{Name: policy, Document: doc}},
+		Attachments: []store.AttachmentConfig{{Policy: policy, User: u.Email}},
+	}, false)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_ = e.rules.Reload(ctx)
+}
+
+// auditEvents waits for the audit log to hold events of an action.
+func (e *env) auditEvents(session, action string) []store.AuditEvent {
+	e.t.Helper()
+	var got struct{ Events []store.AuditEvent }
+	deadline := time.Now().Add(5 * time.Second)
+	for len(got.Events) == 0 && time.Now().Before(deadline) {
+		e.do(session, "GET", "/api/admin/audit?action="+action+"&outcome=ok", nil, &got)
+		time.Sleep(50 * time.Millisecond)
+	}
+	return got.Events
+}
+
+func TestUserTokens(t *testing.T) {
+	e := newEnv(t)
+	s := e.session(e.root())
+	u, _ := e.db.CreateUser(ctx, "ben@example.com", "")
+
+	// Root issues a token; it is shown once, with the URL to connect to.
+	var issued struct {
+		Token  string `json:"token"`
+		MCPURL string `json:"mcpUrl"`
+		Info   struct{ ID, Name string }
+	}
+	if code := e.do(s, "POST", "/api/admin/users/"+u.ID+"/tokens", map[string]any{"name": "laptop", "days": 30}, &issued); code != http.StatusOK ||
+		!strings.HasPrefix(issued.Token, tokens.Prefix) || issued.MCPURL != "http://gw.test/mcp" || issued.Info.Name != "laptop" {
+		t.Fatalf("issue: %d %+v", code, issued)
+	}
+	if info, err := e.tokens.Verify(ctx, issued.Token); err != nil || info.UserID != u.ID {
+		t.Fatalf("verify = %+v, %v", info, err)
+	}
+
+	var list struct {
+		Enabled     bool
+		MCPURL      string `json:"mcpUrl"`
+		Days        []int
+		DefaultDays int
+		Tokens      []map[string]any
+	}
+	if code := e.do(s, "GET", "/api/admin/users/"+u.ID+"/tokens", nil, &list); code != http.StatusOK || !list.Enabled ||
+		list.DefaultDays != 30 || len(list.Days) != 3 || list.MCPURL != issued.MCPURL || len(list.Tokens) != 1 ||
+		list.Tokens[0]["id"] != issued.Info.ID || list.Tokens[0]["name"] != "laptop" {
+		t.Fatalf("list: %d %+v", code, list)
+	}
+	for _, k := range []string{"hash", "token", "tokenHash"} {
+		if _, ok := list.Tokens[0][k]; ok {
+			t.Errorf("list exposes %s", k)
+		}
+	}
+
+	// The audit log records the issuance, never the token.
+	events := e.auditEvents(s, "admin.users.tokens.create")
+	if len(events) != 1 || events[0].Target != u.ID || strings.Contains(string(events[0].Details), tokens.Prefix) ||
+		!strings.Contains(string(events[0].Details), "laptop") {
+		t.Errorf("issue audit events = %+v", events)
+	}
+
+	// Refused targets and input.
+	root, _ := e.db.UserByEmail(ctx, "root@example.com")
+	off, _ := e.db.CreateUser(ctx, "off@example.com", "")
+	_ = e.db.SetUserDisabled(ctx, off.ID, true)
+	for _, c := range []struct {
+		id   string
+		body map[string]any
+		want int
+	}{
+		{root.ID, map[string]any{"name": "x", "days": 7}, http.StatusConflict},
+		{off.ID, map[string]any{"name": "x", "days": 7}, http.StatusConflict},
+		{"not-a-uuid", map[string]any{"name": "x", "days": 7}, http.StatusNotFound},
+		{u.ID, map[string]any{"name": "", "days": 7}, http.StatusBadRequest},
+		{u.ID, map[string]any{"name": "x", "days": 365}, http.StatusBadRequest},
+		{u.ID, map[string]any{"name": "x", "days": 7, "extra": 1}, http.StatusBadRequest},
+	} {
+		if code := e.do(s, "POST", "/api/admin/users/"+c.id+"/tokens", c.body, nil); code != c.want {
+			t.Errorf("issue %s %v: %d, want %d", c.id, c.body, code, c.want)
+		}
+	}
+
+	// Revoking: only through the token's own user.
+	other, _ := e.db.CreateUser(ctx, "cat@example.com", "")
+	if code := e.do(s, "DELETE", "/api/admin/users/"+other.ID+"/tokens/"+issued.Info.ID, nil, nil); code != http.StatusNotFound {
+		t.Errorf("revoke through another user: %d", code)
+	}
+	if code := e.do(s, "DELETE", "/api/admin/users/"+u.ID+"/tokens/"+issued.Info.ID, nil, nil); code != http.StatusNoContent {
+		t.Errorf("revoke: %d", code)
+	}
+	if _, err := e.tokens.Verify(ctx, issued.Token); err == nil {
+		t.Error("token still works after an administrator revoked it")
+	}
+	if code := e.do(s, "GET", "/api/admin/users/not-a-uuid/tokens", nil, nil); code != http.StatusNotFound {
+		t.Errorf("malformed user id: %d", code)
+	}
+	// Revocations are audited under their own action, not as deleting the user.
+	if events := e.auditEvents(s, "admin.users.tokens.delete"); len(events) != 1 || events[0].Target != u.ID+"/"+issued.Info.ID {
+		t.Errorf("revoke audit events = %+v", events)
+	}
+}
+
+func TestIssuingTokensNeedsItsOwnPermission(t *testing.T) {
+	e := newEnv(t)
+	e.root()
+	plain, _ := e.db.CreateUser(ctx, "plain@example.com", "")
+	issue := func(session string, target store.User) int {
+		return e.do(session, "POST", "/api/admin/users/"+target.ID+"/tokens", map[string]any{"name": "x", "days": 7}, nil)
+	}
+
+	// Managing users is not enough to issue tokens, which act as their user.
+	manager, _ := e.db.CreateUser(ctx, "manager@example.com", "")
+	e.grant(manager, "Managers", "admin:AccessUI", "admin:ManageUsers")
+	if code := issue(e.session(manager), plain); code != http.StatusForbidden {
+		t.Errorf("issue without admin:IssueTokens: %d", code)
+	}
+	if code := e.do(e.session(manager), "GET", "/api/admin/users/"+plain.ID+"/tokens", nil, nil); code != http.StatusOK {
+		t.Errorf("list with admin:ManageUsers: %d", code)
+	}
+
+	// An issuer may issue for ordinary users, but not for anyone with administrative
+	// rights: that would let them act as a more privileged administrator.
+	issuer, _ := e.db.CreateUser(ctx, "issuer@example.com", "")
+	e.grant(issuer, "Issuers", "admin:AccessUI", "admin:ManageUsers", "admin:IssueTokens")
+	s := e.session(issuer)
+	if code := issue(s, plain); code != http.StatusOK {
+		t.Errorf("issue for an ordinary user: %d", code)
+	}
+	for _, target := range []store.User{manager, issuer} {
+		if code := issue(s, target); code != http.StatusForbidden {
+			t.Errorf("issue for %s: %d", target.Email, code)
+		}
+	}
+	if list, _ := e.db.PersonalTokens(ctx, manager.ID); len(list) != 0 {
+		t.Errorf("refused issuance created tokens: %+v", list)
+	}
+
+	// Viewing the token list needs admin:ManageUsers.
+	viewer, _ := e.db.CreateUser(ctx, "viewer@example.com", "")
+	e.grant(viewer, "UIOnly", "admin:AccessUI")
+	if code := e.do(e.session(viewer), "GET", "/api/admin/users/"+plain.ID+"/tokens", nil, nil); code != http.StatusForbidden {
+		t.Errorf("list without admin:ManageUsers: %d", code)
 	}
 }

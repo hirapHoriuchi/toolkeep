@@ -68,8 +68,11 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 	return one[User](rows, err)
 }
 
-// UserByID finds a user by ID.
+// UserByID finds a user by ID. A malformed ID finds no one.
 func (s *Store) UserByID(ctx context.Context, id string) (User, error) {
+	if !uuidPattern.MatchString(id) {
+		return User{}, ErrNotFound
+	}
 	rows, err := s.pool.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, id)
 	return one[User](rows, err)
 }

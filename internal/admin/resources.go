@@ -10,11 +10,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"drawbridge/internal/access"
 	"drawbridge/internal/mcpproxy"
 	"drawbridge/internal/servers"
 	"drawbridge/internal/store"
+	"drawbridge/internal/tokens"
 	"drawbridge/internal/upstream"
 	"drawbridge/internal/webauth"
 )
@@ -597,6 +599,114 @@ func (a *API) userAccess(w http.ResponseWriter, r *http.Request, _ caller) {
 	slices.SortFunc(out, func(x, y row) int { return strings.Compare(x.Server+"/"+x.Tool, y.Server+"/"+y.Tool) })
 	slices.Sort(perUser)
 	writeJSON(w, http.StatusOK, map[string]any{"tools": out, "perUserServers": perUser})
+}
+
+// tokenRow describes a personal access token, never including the token itself.
+type tokenRow struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	ExpiresAt  time.Time  `json:"expiresAt"`
+	LastUsedAt *time.Time `json:"lastUsedAt"`
+}
+
+func (a *API) tokenRow(t store.PersonalToken) tokenRow {
+	exp := t.ExpiresAt
+	if a.opts.Tokens != nil {
+		exp = a.opts.Tokens.Expiry(t)
+	}
+	return tokenRow{ID: t.ID, Name: t.Name, CreatedAt: t.CreatedAt, ExpiresAt: exp, LastUsedAt: t.LastUsedAt}
+}
+
+// userTokens lists a user's personal access tokens, with the lifetimes new tokens may
+// have.
+func (a *API) userTokens(w http.ResponseWriter, r *http.Request, _ caller) {
+	list, err := a.opts.Store.PersonalTokens(r.Context(), r.PathValue("id"))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	rows := make([]tokenRow, 0, len(list))
+	for _, t := range list {
+		rows = append(rows, a.tokenRow(t))
+	}
+	out := map[string]any{"enabled": false, "tokens": rows}
+	if a.opts.Tokens != nil && a.opts.Tokens.Enabled() {
+		days := a.opts.Tokens.Days()
+		def := days[len(days)-1]
+		if slices.Contains(days, tokens.DefaultDays) {
+			def = tokens.DefaultDays
+		}
+		out["enabled"], out["days"], out["defaultDays"], out["mcpUrl"] = true, days, def, a.opts.Tokens.MCPURL()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// issueUserToken issues a personal access token for a user and returns it once, for
+// the administrator to hand over with the MCP URL. Issuing one for someone with
+// administrative rights is reserved for root, as the issuer can act as that user.
+func (a *API) issueUserToken(w http.ResponseWriter, r *http.Request, c caller) {
+	var in struct {
+		Name string `json:"name"`
+		Days int    `json:"days"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		badRequest(w, err)
+		return
+	}
+	c.event.Details = map[string]any{"name": in.Name, "days": in.Days}
+	if a.opts.Tokens == nil || !a.opts.Tokens.Enabled() {
+		writeError(w, http.StatusConflict, tokens.ErrTurnedOff.Error())
+		return
+	}
+	target, err := a.opts.Store.UserByID(r.Context(), r.PathValue("id"))
+	switch {
+	case err != nil:
+		a.fail(w, err)
+		return
+	case target.IsRoot:
+		writeError(w, http.StatusConflict, "the root account cannot have personal access tokens")
+		return
+	case !target.Active():
+		writeError(w, http.StatusConflict, "the user is disabled")
+		return
+	case !c.user.IsRoot && a.hasAdminRights(target):
+		a.fail(w, errRootOnly("only root can issue tokens for users with administrative rights"))
+		return
+	}
+	t, token, err := a.opts.Tokens.Issue(r.Context(), target.ID, in.Name, in.Days)
+	switch {
+	case errors.Is(err, tokens.ErrInvalidName), errors.Is(err, tokens.ErrInvalidDays):
+		badRequest(w, err)
+	case errors.Is(err, store.ErrTokenLimit):
+		writeError(w, http.StatusConflict, "this user already has the maximum number of tokens; revoke one first")
+	case errors.Is(err, store.ErrNotFound): // disabled meanwhile
+		writeError(w, http.StatusConflict, "the user is disabled")
+	case err != nil:
+		a.fail(w, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"token": token, "mcpUrl": a.opts.Tokens.MCPURL(), "info": a.tokenRow(t)})
+	}
+}
+
+// hasAdminRights reports whether u holds any administrative action.
+func (a *API) hasAdminRights(u store.User) bool {
+	for _, act := range access.KnownActions {
+		if strings.HasPrefix(act, "admin:") && a.allowed(u, act) {
+			return true
+		}
+	}
+	return false
+}
+
+// revokeUserToken revokes one of a user's personal access tokens, e.g. one that leaked,
+// without disabling the user.
+func (a *API) revokeUserToken(w http.ResponseWriter, r *http.Request, _ caller) {
+	if err := a.opts.Store.DeletePersonalToken(r.Context(), r.PathValue("id"), r.PathValue("token")); err != nil {
+		a.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // toolAccess lists who may call a tool: the reverse lookup "who can use this?".

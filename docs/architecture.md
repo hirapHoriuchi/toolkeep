@@ -10,7 +10,8 @@ notifications between replicas, so it can be restarted at any time.
  MCP     ──▶│ mcpproxy     /mcp: one MCP server per user, holding only their tools │──▶ upstream
  client     │ access       policy engine (in-memory snapshot)                      │    MCP servers
             │ upstream     connection pool, tool lists, per-user credentials       │
-            │ connections  /connections: users' own upstream accounts and keys    │
+            │ connections  /connections: users' own upstream accounts and keys     │
+            │ tokens       personal access tokens, issued by administrators        │
             │ admin        /api/admin + the React console at /admin/               │
             │ skills       Agent Skills over the MCP Skills extension              │
             │ audit        batched audit log, archives, change digests             │
@@ -31,6 +32,14 @@ notifications between replicas, so it can be restarted at any time.
    Tokens are stored only as hashes; a reused refresh token revokes its whole family.
 5. Every MCP request is verified against the database, so disabling a user or revoking
    a token takes effect on the next request.
+
+Clients that cannot do OAuth send a personal access token instead (`dbp_` followed by 256
+random bits), which an administrator issued for the user in the admin console. The
+user never signs in: the client is configured with the MCP URL and the token. The
+prefix routes it to its own
+table; like OAuth tokens it is stored only as a hash, checked on every request, bound to
+an active non-root user and always expires. Its last use is recorded at most every five
+minutes.
 
 ## Serving tools
 

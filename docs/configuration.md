@@ -15,6 +15,7 @@
 | `DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL` | `5m` | How often tool lists are refetched. |
 | `DRAWBRIDGE_AUDIT_RETENTION_DAYS` | `365` | Days audit events stay in the database before they are archived. |
 | `DRAWBRIDGE_AUDIT_DIR` | `/var/lib/drawbridge/audit` | Where archives are written (a volume in Compose). |
+| `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS` | `90` | Longest lifetime of a personal access token, which administrators issue for clients that connect with a URL and a token instead of OAuth sign-in. `0` turns personal tokens off, including existing ones; lowering it also shortens existing tokens. At most 3650. |
 | `DRAWBRIDGE_LISTEN_ADDR` | `:8080` | Listen address. |
 | `DRAWBRIDGE_SHUTDOWN_TIMEOUT` | `15s` | Grace period for in-flight requests. |
 | `DRAWBRIDGE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |

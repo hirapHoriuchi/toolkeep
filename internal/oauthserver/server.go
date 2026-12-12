@@ -48,6 +48,17 @@ type Options struct {
 	HTTPClient *http.Client
 	// Audit records grants of access to MCP clients; nil records nothing.
 	Audit *audit.Recorder
+	// PersonalTokens verifies the personal access tokens users create for clients that
+	// cannot sign in with OAuth; nil accepts OAuth access tokens only.
+	PersonalTokens PersonalTokens
+}
+
+// PersonalTokens verifies personal access tokens (see package tokens).
+type PersonalTokens interface {
+	// Owns reports whether token has the form of a personal access token.
+	Owns(token string) bool
+	// Verify returns the token's owner, or auth.ErrInvalidToken.
+	Verify(ctx context.Context, token string) (*auth.TokenInfo, error)
 }
 
 // Server serves the OAuth endpoints and verifies access tokens for the MCP endpoint.
@@ -148,10 +159,18 @@ func (s *Server) serverMetadata(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-// Verify checks an access token for the MCP endpoint. It reads the database every time
-// (one indexed lookup), so disabling a user or revoking a grant takes effect on the very
-// next request, on every replica.
+// Verify checks an access token or personal access token for the MCP endpoint. It reads
+// the database every time (one indexed lookup), so disabling a user or revoking a grant
+// or token takes effect on the very next request, on every replica.
 func (s *Server) Verify(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+	if p := s.opts.PersonalTokens; p != nil && p.Owns(token) {
+		info, err := p.Verify(ctx, token)
+		// An OAuth access token can begin with the prefix too (one in 2^24), so a
+		// token that is not a valid personal token is still tried as one below.
+		if !errors.Is(err, auth.ErrInvalidToken) {
+			return info, err
+		}
+	}
 	t, err := s.opts.Store.LookupAccessToken(ctx, secret.Hash(token))
 	switch {
 	case errors.Is(err, store.ErrNotFound):

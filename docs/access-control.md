@@ -51,6 +51,7 @@ Actions:
 | `admin:ManageGroups` | Groups and their members. |
 | `admin:ManagePolicies` | Policies, attachments and the access matrix. |
 | `admin:ManageUsers` | Users, and the "who can use what" lookups. |
+| `admin:IssueTokens` | Issuing personal access tokens for users (see below). |
 | `admin:ManageSSO` | Identity providers (rename or disable only; see below). |
 | `admin:ViewAuditLog` | The audit log. |
 
@@ -69,9 +70,15 @@ and cannot raise anyone's administrative rights, including their own. Only root 
   (as Allow or Deny, directly or through a wildcard);
 - change the members of, or delete, a group that carries such a policy;
 - add identity providers, enable them, or change their issuer, client or secret;
-- disable the root account.
+- disable the root account;
+- issue a personal access token for a user who holds any `admin:` action.
 
 These checks run inside the same database transaction as the change.
+
+`admin:ManageUsers` also lists a user's personal access tokens (never the tokens
+themselves) and revokes them, for example one that may have leaked, without disabling
+the user. Issuing a token needs `admin:IssueTokens` as well: the issuer sees the token
+once and could act as that user with it, so it is kept apart from managing users.
 
 ## Managing access as code
 

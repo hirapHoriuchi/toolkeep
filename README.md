@@ -22,7 +22,9 @@ Claude Code / Claude Desktop / any MCP client
 
 - **One connection.** Users never copy API keys or tokens. The gateway is an OAuth
   authorization server that MCP clients discover on their own; sign-in goes through
-  Google, Microsoft Entra ID or any OpenID Connect provider.
+  Google, Microsoft Entra ID or any OpenID Connect provider. Where OAuth sign-in is not
+  an option, an administrator issues the user a personal access token: the client then
+  needs only the gateway's URL and the token, which always expires and can be revoked.
 - **Fine-grained, explainable access.** Groups (who) × tool sets (what) × policies
   (Allow / Deny, Deny wins) decide every tool and skill. A matrix view grants tool sets
   to groups with one click; reverse lookups answer "what can Ann use?" and "who can call

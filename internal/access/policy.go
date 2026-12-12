@@ -21,12 +21,16 @@ const (
 	ActionManagePolicies = "admin:ManagePolicies"
 	ActionManageSSO      = "admin:ManageSSO"
 	ActionViewAuditLog   = "admin:ViewAuditLog"
+	// ActionIssueTokens issues personal access tokens for users. Whoever issues one
+	// sees it once, so it lets them act as that user on the MCP endpoint.
+	ActionIssueTokens = "admin:IssueTokens"
 )
 
 // KnownActions lists every action, for validation and for the admin UI.
 var KnownActions = []string{
 	ActionCallTool, ActionUseSkill, ActionAccessUI, ActionManageServers, ActionManageToolsets,
 	ActionManageUsers, ActionManageGroups, ActionManagePolicies, ActionManageSSO, ActionViewAuditLog,
+	ActionIssueTokens,
 }
 
 // Resource prefixes.

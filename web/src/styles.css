@@ -68,3 +68,5 @@ details summary { cursor: pointer; margin: 8px 0; color: var(--accent); }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .filters .search { flex: 1 1 200px; margin: 0; }
 .tag.denied, .tag.failed { color: var(--danger); border-color: var(--danger); }
+.copyable { display: flex; gap: 8px; align-items: flex-start; }
+.copyable pre { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; word-break: break-all; user-select: all; }

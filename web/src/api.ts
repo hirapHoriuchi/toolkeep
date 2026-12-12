@@ -90,6 +90,31 @@ export interface User {
   groups: string[];
 }
 
+/** A personal access token, without the token itself. */
+export interface PersonalToken {
+  id: string;
+  name: string;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+}
+
+/** A user's tokens, and the lifetimes a new one may have when tokens are enabled. */
+export interface UserTokens {
+  enabled: boolean;
+  mcpUrl?: string;
+  days?: number[];
+  defaultDays?: number;
+  tokens: PersonalToken[];
+}
+
+/** A newly issued token: the only time the token itself is returned. */
+export interface IssuedToken {
+  token: string;
+  mcpUrl: string;
+  info: PersonalToken;
+}
+
 export interface Provider {
   id: string;
   kind: "google" | "microsoft" | "oidc";
@@ -192,6 +217,9 @@ export const api = {
       "GET",
       "/users/" + enc(id) + "/access",
     ),
+  userTokens: (id: string) => call<UserTokens>("GET", "/users/" + enc(id) + "/tokens"),
+  issueUserToken: (id: string, name: string, days: number) => call<IssuedToken>("POST", "/users/" + enc(id) + "/tokens", { name, days }),
+  revokeUserToken: (id: string, token: string) => call<void>("DELETE", "/users/" + enc(id) + "/tokens/" + enc(token)),
   toolAccess: (server: string, tool: string) =>
     call<{ id: string; email: string; allowedBy: string[] | null }[]>(
       "GET",

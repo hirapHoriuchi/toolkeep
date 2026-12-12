@@ -119,3 +119,21 @@ func TestLoadSMTP(t *testing.T) {
 		t.Errorf("smtp settings %+v", cfg)
 	}
 }
+
+func TestLoadPersonalTokenMaxDays(t *testing.T) {
+	cfg, err := load(envFrom(nil))
+	if err != nil || cfg.PersonalTokenMaxAge != DefaultPersonalTokenDays*24*time.Hour {
+		t.Errorf("default = %v, %v", cfg.PersonalTokenMaxAge, err)
+	}
+	for v, want := range map[string]time.Duration{"0": 0, "7": 7 * 24 * time.Hour, "3650": 3650 * 24 * time.Hour} {
+		cfg, err := load(envFrom(map[string]string{"DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS": v}))
+		if err != nil || cfg.PersonalTokenMaxAge != want {
+			t.Errorf("%s: %v, %v; want %v", v, cfg.PersonalTokenMaxAge, err, want)
+		}
+	}
+	for _, v := range []string{"-1", "3651", "ninety", "1.5"} {
+		if _, err := load(envFrom(map[string]string{"DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS": v})); err == nil || !strings.Contains(err.Error(), "PERSONAL_TOKEN_MAX_DAYS") {
+			t.Errorf("%s: err = %v", v, err)
+		}
+	}
+}

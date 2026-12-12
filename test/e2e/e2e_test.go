@@ -478,3 +478,105 @@ func TestAdminGrantsNewServer(t *testing.T) {
 		t.Errorf("plain user on the admin API: %d", code)
 	}
 }
+
+// bearer adds a fixed Authorization header, as a client configured with a personal
+// access token does.
+type bearer string
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+string(b))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func connectWithToken(t *testing.T, token string) (*mcp.ClientSession, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	transport := &mcp.StreamableClientTransport{Endpoint: gatewayURL(t), HTTPClient: &http.Client{Transport: bearer(token)}}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "drawbridge-e2e-token", Version: "test"}, nil).Connect(ctx, transport, nil)
+	if err == nil {
+		t.Cleanup(func() { cs.Close() })
+	}
+	return cs, err
+}
+
+// TestPersonalAccessToken has an administrator issue a token for a user, connects with
+// only the MCP URL and the token, as that user would, and checks that revoking it locks
+// the client out.
+func TestPersonalAccessToken(t *testing.T) {
+	ctx := context.Background()
+	admin := oauthflow.NewBrowser(adminUser) // AdministratorAccess, but not root
+	if _, err := admin.Visit(ctx, base(t)+"/account"); err != nil {
+		t.Fatal(err)
+	}
+	api := base(t) + "/api/admin"
+	do := func(method, path string, body, out any) int {
+		t.Helper()
+		code, err := admin.JSON(ctx, method, api+path, body, out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	var users []struct{ ID, Email string }
+	do("GET", "/users", nil, &users)
+	ids := map[string]string{}
+	for _, u := range users {
+		ids[u.Email] = u.ID
+	}
+
+	var issued struct {
+		Token  string `json:"token"`
+		MCPURL string `json:"mcpUrl"`
+		Info   struct{ ID string }
+	}
+	if code := do("POST", "/users/"+ids[limitedUser]+"/tokens", map[string]any{"name": "e2e", "days": 7}, &issued); code != http.StatusOK ||
+		!strings.HasPrefix(issued.Token, "dbp_") || !strings.HasSuffix(issued.MCPURL, "/mcp") {
+		t.Fatalf("issue: %d %+v", code, issued)
+	}
+	revoke := func() int { return do("DELETE", "/users/"+ids[limitedUser]+"/tokens/"+issued.Info.ID, nil, nil) }
+	t.Cleanup(func() { revoke() })
+
+	cs, err := connectWithToken(t, issued.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The token carries its user's access: limitedUser may use fake/echo only.
+	res, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+	}
+	if !slices.Contains(names, "fake__echo") || slices.Contains(names, "fake__add") {
+		t.Errorf("tools with the token: %v", names)
+	}
+	if out, isErr := call(t, cs, "fake__echo", map[string]any{"text": "via token"}); isErr || out != "via token" {
+		t.Errorf("call with the token: %q (isError=%v)", out, isErr)
+	}
+
+	// Only root may issue tokens for administrators, and plain users may not issue any.
+	if code := do("POST", "/users/"+ids[adminUser]+"/tokens", map[string]any{"name": "x", "days": 7}, nil); code != http.StatusForbidden {
+		t.Errorf("administrator issuing for an administrator: %d", code)
+	}
+	plain := oauthflow.NewBrowser(seededUser)
+	if _, err := plain.Visit(ctx, base(t)+"/account"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := plain.JSON(ctx, "POST", api+"/users/"+ids[seededUser]+"/tokens", map[string]any{"name": "x", "days": 7}, nil); code != http.StatusForbidden {
+		t.Errorf("plain user issuing a token: %d", code)
+	}
+
+	if code := revoke(); code != http.StatusNoContent {
+		t.Fatalf("revoke: %d", code)
+	}
+	if _, err := cs.ListTools(ctx, nil); err == nil {
+		t.Error("the open session still works after the token was revoked")
+	}
+	if _, err := connectWithToken(t, issued.Token); err == nil {
+		t.Error("a revoked token connected")
+	}
+}

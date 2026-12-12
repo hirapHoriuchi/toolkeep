@@ -111,3 +111,39 @@ The client opens the browser once for single sign-on and consent. For per-user s
 the first tool the user sees is `<server>__drawbridge_connect`; calling it returns the
 link to connect their account. `/connections` also lists their connections and lets
 them disconnect.
+
+### Connecting with a URL and a token
+
+Where OAuth sign-in is not an option (a client without it, a CI job, a user who should
+not sign in to a browser), an administrator issues the user a **personal access
+token**: in the admin console, **Users** → the user → **Tokens**, give it a name, pick a
+lifetime and press **Issue**. The token is shown once, with the setup for common
+clients; hand the URL and the token to the user over a channel you trust. The user only
+configures their client:
+
+```sh
+# Claude Code
+claude mcp add --transport http drawbridge https://<gateway>/mcp \
+  --header "Authorization: Bearer dbp_..."
+```
+
+```json
+// Claude Desktop (through mcp-remote). On Windows, Claude Desktop does not quote
+// arguments, so the value with its space is passed in an environment variable.
+{ "mcpServers": { "drawbridge": {
+    "command": "npx",
+    "args": ["-y", "mcp-remote", "https://<gateway>/mcp", "--header", "Authorization:${DRAWBRIDGE_AUTH}"],
+    "env": { "DRAWBRIDGE_AUTH": "Bearer dbp_..." } } } }
+```
+
+Any other client sends `Authorization: Bearer dbp_...` to `https://<gateway>/mcp`.
+
+A token acts as its user, with exactly the user's access; tool calls are audited under
+the user. It works until it expires (at most `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS`, 90 by
+default), an administrator revokes it (**Users** → **Tokens**) or the user is disabled.
+Issuing needs `admin:IssueTokens` (part of `AdministratorAccess`); only root may issue
+tokens for users with administrative rights, and root itself cannot have one. A user
+who connects only with a token never visits `/connections`, so servers where each user
+connects their own account are not available to them. Prefer OAuth sign-in wherever
+the client supports it: a token is a long-lived secret that has to be stored somewhere.
+Set `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS=0` to turn personal tokens off.

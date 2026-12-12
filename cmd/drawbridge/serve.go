@@ -22,6 +22,7 @@ import (
 	"drawbridge/internal/servers"
 	"drawbridge/internal/skills"
 	"drawbridge/internal/store"
+	"drawbridge/internal/tokens"
 	"drawbridge/internal/ui"
 	"drawbridge/internal/upstream"
 	"drawbridge/internal/webauth"
@@ -103,9 +104,14 @@ func runServe(ctx context.Context) error {
 	if err := web.EnsureSetupToken(ctx); err != nil {
 		return err
 	}
+	mcpURL := cfg.PublicURL.String() + server.MCPPath
+	personal := tokens.New(tokens.Options{Store: db, MCPURL: mcpURL, MaxAge: cfg.PersonalTokenMaxAge, Logger: logger})
+	if !personal.Enabled() {
+		logger.Info("personal access tokens are turned off (DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS=0)")
+	}
 	oauth := oauthserver.New(oauthserver.Options{
 		Store: db, UI: pages, Auth: web, PublicURL: cfg.PublicURL, MCPPath: server.MCPPath, Logger: logger,
-		Audit: recorder,
+		Audit: recorder, PersonalTokens: personal,
 	})
 
 	var upstreams []upstream.ServerConfig
@@ -117,7 +123,7 @@ func runServe(ctx context.Context) error {
 	impl := &mcp.Implementation{Name: "drawbridge", Version: version}
 	conns := connections.New(connections.Options{
 		Store: db, Box: box, Auth: web, UI: pages, PublicURL: cfg.PublicURL,
-		MCPURL: cfg.PublicURL.String() + server.MCPPath, Logger: logger, HTTPClient: outbound,
+		MCPURL: mcpURL, Logger: logger, HTTPClient: outbound,
 		Audit: recorder,
 	})
 	pool := upstream.NewPool(nil, impl, conns, logger)
@@ -184,7 +190,7 @@ func runServe(ctx context.Context) error {
 	conns.Routes(mux)
 	mux.Handle("/api/admin/", admin.New(admin.Options{
 		Store: db, Box: box, Auth: web, Rules: rules, Registry: registry, Pool: pool, Cache: kv, Logger: logger,
-		SealProviderSecret: web.SealProviderSecret, Audit: recorder, Skills: catalog,
+		SealProviderSecret: web.SealProviderSecret, Audit: recorder, Skills: catalog, Tokens: personal,
 	}))
 	mux.Handle("GET /admin/", adminui.Handler())
 	mux.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))

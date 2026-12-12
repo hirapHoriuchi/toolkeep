@@ -24,6 +24,10 @@ const (
 	DefaultUpstreamRefresh = 5 * time.Minute
 	DefaultAuditRetention  = 365 // days
 	DefaultAuditDir        = "/var/lib/drawbridge/audit"
+	// DefaultPersonalTokenDays is the longest a personal access token may live.
+	DefaultPersonalTokenDays = 90
+	// maxPersonalTokenDays bounds the setting, so a typo cannot make tokens live forever.
+	maxPersonalTokenDays = 3650
 )
 
 // Config holds all runtime settings.
@@ -50,6 +54,10 @@ type Config struct {
 	// to compressed files in AuditDir (DRAWBRIDGE_AUDIT_RETENTION_DAYS, DRAWBRIDGE_AUDIT_DIR).
 	AuditRetention time.Duration
 	AuditDir       string
+	// PersonalTokenMaxAge is the longest lifetime users may give a personal access token,
+	// for MCP clients that cannot sign in with OAuth; zero turns personal tokens off
+	// (DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS).
+	PersonalTokenMaxAge time.Duration
 }
 
 // Load reads the configuration from the process environment.
@@ -72,6 +80,8 @@ func load(getenv func(string) string) (Config, error) {
 		SMTPFrom:        get("SMTP_FROM"),
 		AuditRetention:  DefaultAuditRetention * 24 * time.Hour,
 		AuditDir:        DefaultAuditDir,
+
+		PersonalTokenMaxAge: DefaultPersonalTokenDays * 24 * time.Hour,
 	}
 	if v := get("AUDIT_DIR"); v != "" {
 		cfg.AuditDir = v
@@ -99,6 +109,13 @@ func load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("%sAUDIT_RETENTION_DAYS: want a positive number of days, got %q", envPrefix, v))
 		} else {
 			cfg.AuditRetention = time.Duration(days) * 24 * time.Hour
+		}
+	}
+	if v := get("PERSONAL_TOKEN_MAX_DAYS"); v != "" {
+		if days, err := strconv.Atoi(v); err != nil || days < 0 || days > maxPersonalTokenDays {
+			errs = append(errs, fmt.Errorf("%sPERSONAL_TOKEN_MAX_DAYS: want 0 (off) to %d days, got %q", envPrefix, maxPersonalTokenDays, v))
+		} else {
+			cfg.PersonalTokenMaxAge = time.Duration(days) * 24 * time.Hour
 		}
 	}
 	for _, d := range durations {

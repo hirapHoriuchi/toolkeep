@@ -132,6 +132,7 @@ func (s *Store) DeleteExpired(ctx context.Context) error {
 		`DELETE FROM auth_ceremonies WHERE expires_at < now()`,
 		`DELETE FROM oauth_codes WHERE expires_at < now()`,
 		`DELETE FROM oauth_tokens WHERE expires_at < now() - interval '1 day'`,
+		`DELETE FROM personal_tokens WHERE expires_at < now() - interval '1 day'`,
 		`DELETE FROM oauth_grants g WHERE (revoked_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id))
 			AND created_at < now() - interval '1 day'`,
 	} {
