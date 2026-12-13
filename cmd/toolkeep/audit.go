@@ -8,8 +8,8 @@ import (
 	"os/user"
 	"time"
 
-	"toolkeep/internal/audit"
-	"toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 // cliAudit records a change made from the server shell. The actor is the operating

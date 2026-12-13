@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
 )
 
 const envPrefix = "TOOLKEEP_"

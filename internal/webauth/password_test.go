@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"toolkeep/internal/store"
-	"toolkeep/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 const (

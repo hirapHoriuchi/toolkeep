@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/testutil/testdb"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/testdb"
 )
 
 func oauthFixture(t *testing.T) (*store.Store, store.User, store.OAuthClient) {

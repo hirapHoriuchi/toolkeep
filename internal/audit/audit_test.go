@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"toolkeep/internal/audit"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/testutil/testdb"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/testdb"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))

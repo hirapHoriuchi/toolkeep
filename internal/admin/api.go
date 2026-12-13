@@ -11,15 +11,15 @@ import (
 	"strings"
 	"time"
 
-	"toolkeep/internal/access"
-	"toolkeep/internal/audit"
-	"toolkeep/internal/cache"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/servers"
-	"toolkeep/internal/skills"
-	"toolkeep/internal/store"
-	"toolkeep/internal/upstream"
-	"toolkeep/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/cache"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/servers"
+	"github.com/hirapHoriuchi/toolkeep/internal/skills"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 // maxBody bounds request bodies.

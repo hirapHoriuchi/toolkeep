@@ -9,9 +9,9 @@ import (
 	"os"
 	"text/tabwriter"
 
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 const usersUsage = `usage:

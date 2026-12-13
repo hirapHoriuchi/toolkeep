@@ -15,13 +15,13 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
-	"toolkeep/internal/oauthserver"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/testutil/testdb"
-	"toolkeep/internal/tokens"
-	"toolkeep/internal/ui"
-	"toolkeep/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/oauthserver"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/testdb"
+	"github.com/hirapHoriuchi/toolkeep/internal/tokens"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 var ctx = context.Background()

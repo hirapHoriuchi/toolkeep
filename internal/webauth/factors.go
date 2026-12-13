@@ -18,10 +18,10 @@ import (
 	"github.com/pquerna/otp/hotp"
 	"github.com/pquerna/otp/totp"
 
-	"toolkeep/internal/audit"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
 )
 
 // TOTP parameters: 30-second steps, one step of clock skew either way.

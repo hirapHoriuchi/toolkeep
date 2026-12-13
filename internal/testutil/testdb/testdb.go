@@ -14,7 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 // EnvURL names the variable holding an admin connection URL to the test server.

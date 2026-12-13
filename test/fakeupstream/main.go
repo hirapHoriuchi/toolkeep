@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"toolkeep/internal/testutil/fakeupstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/fakeupstream"
 )
 
 func main() {

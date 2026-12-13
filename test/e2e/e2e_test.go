@@ -17,7 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"toolkeep/internal/testutil/oauthflow"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/oauthflow"
 )
 
 // Users registered by deploy/dev-seed.sh: seededUser may use every fake tool,

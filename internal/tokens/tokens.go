@@ -19,9 +19,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
-	"toolkeep/internal/oauthserver"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/oauthserver"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 // Prefix starts every personal access token. It tells them apart from OAuth access

@@ -16,7 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"toolkeep/internal/testutil/oauthflow"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/oauthflow"
 )
 
 type authTransport struct {

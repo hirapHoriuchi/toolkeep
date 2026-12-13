@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"toolkeep/internal/config"
-	"toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/config"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 const usage = `usage: toolkeep <command> [arguments]

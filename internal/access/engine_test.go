@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"testing"
 
-	"toolkeep/internal/access"
-	"toolkeep/internal/mcpproxy"
-	"toolkeep/internal/store"
-	"toolkeep/internal/testutil/testdb"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/mcpproxy"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/testdb"
 )
 
 var ctx = context.Background()

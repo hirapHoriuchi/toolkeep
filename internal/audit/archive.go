@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 const archiveBatch = 5000

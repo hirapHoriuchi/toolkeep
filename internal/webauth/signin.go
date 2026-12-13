@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"toolkeep/internal/audit"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
 )
 
 // dummyHash is verified when the e-mail is unknown or has no password, so a wrong address

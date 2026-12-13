@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"regexp"
 
-	"toolkeep/internal/audit"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 // verifierPattern matches a PKCE code verifier (RFC 7636 §4.1).

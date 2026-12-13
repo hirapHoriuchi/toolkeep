@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
 )
 
 type fakeCaller struct {

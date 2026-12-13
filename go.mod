@@ -1,4 +1,4 @@
-module toolkeep
+module github.com/hirapHoriuchi/toolkeep
 
 go 1.27
 

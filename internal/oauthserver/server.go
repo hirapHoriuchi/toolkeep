@@ -16,11 +16,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
-	"toolkeep/internal/audit"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/ui"
-	"toolkeep/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 // Token lifetimes.

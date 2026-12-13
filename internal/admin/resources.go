@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"toolkeep/internal/access"
-	"toolkeep/internal/mcpproxy"
-	"toolkeep/internal/servers"
-	"toolkeep/internal/store"
-	"toolkeep/internal/tokens"
-	"toolkeep/internal/upstream"
-	"toolkeep/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/mcpproxy"
+	"github.com/hirapHoriuchi/toolkeep/internal/servers"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/tokens"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 // --- directory ---

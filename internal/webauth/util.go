@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
 )
 
 func writeJSON(w http.ResponseWriter, v any) {

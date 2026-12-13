@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"strings"
 
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
 )
 
 type oauthError struct {

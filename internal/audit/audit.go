@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"toolkeep/internal/notify"
-	"toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/notify"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 // Outcomes.

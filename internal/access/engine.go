@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"toolkeep/internal/mcpproxy"
-	"toolkeep/internal/store"
-	"toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/mcpproxy"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
 )
 
 // ChangeChannel is the pub/sub channel that announces access changes to every replica.

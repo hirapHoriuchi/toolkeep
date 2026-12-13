@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"toolkeep/internal/secret"
-	"toolkeep/internal/store"
-	"toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
 )
 
 // ChangeChannel announces server changes to every replica.

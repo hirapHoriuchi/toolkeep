@@ -17,18 +17,18 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"toolkeep/internal/access"
-	"toolkeep/internal/admin"
-	"toolkeep/internal/audit"
-	"toolkeep/internal/mcpproxy"
-	"toolkeep/internal/secret"
-	"toolkeep/internal/servers"
-	"toolkeep/internal/store"
-	"toolkeep/internal/testutil/testdb"
-	"toolkeep/internal/tokens"
-	"toolkeep/internal/ui"
-	"toolkeep/internal/upstream"
-	"toolkeep/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/admin"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/mcpproxy"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/servers"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/testdb"
+	"github.com/hirapHoriuchi/toolkeep/internal/tokens"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 var ctx = context.Background()

@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"toolkeep/internal/testutil/fakeoidc"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/fakeoidc"
 )
 
 func main() {

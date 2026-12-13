@@ -13,7 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"toolkeep/internal/testutil/fakeupstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/fakeupstream"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
