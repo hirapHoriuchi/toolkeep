@@ -27,5 +27,7 @@ legitimate heavy use is generally not.
 - Personal access tokens are long-lived bearer secrets. Keep
   `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS` short, or set it to `0` if every client you use
   supports OAuth sign-in. Whoever issues a token sees it once and could act as its user,
-  so grant `admin:IssueTokens` sparingly (only root may issue tokens for users with
-  administrative rights), and hand tokens over through a channel you trust.
+  so grant `admin:IssueTokens` sparingly (administrators may issue tokens for
+  themselves, but only root may issue them for other users with administrative
+  rights), and hand tokens over through a channel you trust. Resetting a user's
+  password or second factors revokes all of their tokens.

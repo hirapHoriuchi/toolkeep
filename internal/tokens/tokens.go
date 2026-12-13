@@ -1,10 +1,10 @@
 // Package tokens issues and verifies personal access tokens: bearer tokens an
 // administrator issues for a user, or for themselves, to add with the gateway's URL to
-// an MCP client that then never signs in to a browser. A token acts as its user with exactly the
-// user's access, so policies and the audit log apply unchanged. Tokens always expire,
-// can be revoked by administrators, and stop working at once when the user is disabled
-// or their password or second factors are reset.
-// Only their hashes are stored.
+// an MCP client that then never signs in to a browser. A token acts as its user with
+// exactly the user's access, so policies and the audit log apply unchanged. Tokens
+// always expire, can be revoked by administrators, and stop working at once when the
+// user is disabled or their password or second factors are reset. Only their hashes
+// are stored.
 package tokens
 
 import (
