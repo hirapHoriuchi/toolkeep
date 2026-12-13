@@ -19,7 +19,8 @@ func TestEveryPageRenders(t *testing.T) {
 	}
 	data := map[string]any{
 		"Email": "root@example.com", "Next": "/", "Message": "setup.done", "Providers": []map[string]string{{"ID": "p1", "Name": "Google"}},
-		"Sent": true, "HasTOTP": true, "HasKey": true, "HasEmail": true, "Root": true,
+		"Sent": true, "HasTOTP": true, "HasKey": true, "HasEmail": true, "Root": true, "Password": true,
+		"Token": "t", "Purpose": "invite",
 		"Factors": []map[string]any{{"ID": "f1", "Label": "Phone", "LastUsed": ""}},
 		"QR":      "data:image/png;base64,AA==", "Secret": "ABC", "Enrollment": "e", "Label": "Phone",
 		"Client": "Claude <Code>", "RedirectHost": "localhost", "Params": map[string]string{"client_id": "c"},

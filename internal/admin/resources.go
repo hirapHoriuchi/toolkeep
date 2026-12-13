@@ -547,6 +547,9 @@ type userView struct {
 	Root        bool     `json:"root"`
 	Disabled    bool     `json:"disabled"`
 	Groups      []string `json:"groups"` // group IDs
+	// Password is "set" when the user can sign in with a password, "invited" while an
+	// invitation is pending, and empty otherwise.
+	Password string `json:"password"`
 }
 
 func (a *API) listUsers(w http.ResponseWriter, r *http.Request, _ caller) {
@@ -566,9 +569,17 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request, _ caller) {
 			groups[m] = append(groups[m], g.ID)
 		}
 	}
+	passwords, err := a.opts.Store.PasswordStates(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
 	out := []userView{}
 	for _, u := range users {
-		out = append(out, userView{ID: u.ID, Email: u.Email, DisplayName: u.DisplayName, Root: u.IsRoot, Disabled: !u.Active(), Groups: append([]string{}, groups[u.ID]...)})
+		out = append(out, userView{
+			ID: u.ID, Email: u.Email, DisplayName: u.DisplayName, Root: u.IsRoot, Disabled: !u.Active(),
+			Groups: append([]string{}, groups[u.ID]...), Password: passwords[u.ID],
+		})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -577,12 +588,15 @@ func (a *API) addUser(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
 		Email       string `json:"email"`
 		DisplayName string `json:"displayName"`
+		// Invite e-mails the new user a link to choose a password.
+		Invite bool `json:"invite"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		badRequest(w, err)
 		return
 	}
 	c.event.Target = in.Email
+	c.event.Details = map[string]any{"invite": in.Invite}
 	if _, err := mail.ParseAddress(in.Email); err != nil || strings.ContainsAny(in.Email, "<> ") {
 		badRequest(w, errors.New("enter a plain e-mail address"))
 		return
@@ -593,20 +607,75 @@ func (a *API) addUser(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	a.opts.Logger.Info("user added", "user", u.ID)
+	if in.Invite {
+		if _, err := a.opts.Auth.SendPasswordLink(r.Context(), u); err != nil {
+			a.opts.Logger.Error("could not send an invitation", "user", u.ID, "err", err)
+			writeError(w, http.StatusBadGateway, "the user was added, but the invitation could not be e-mailed; check the SMTP settings and send it again")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"id": u.ID})
+}
+
+// sendPasswordLink e-mails a user a one-time link to choose a password: an invitation
+// if they have none, otherwise a reset. The link is never returned to the administrator.
+// Only root may send one to someone who holds administrative rights, since the link adds
+// a way into that account that depends on nothing but its mailbox.
+func (a *API) sendPasswordLink(w http.ResponseWriter, r *http.Request, c caller) {
+	u, err := a.opts.Store.UserByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	c.event.Target = u.Email
+	if !c.user.IsRoot && a.allowed(u, access.ActionAccessUI) {
+		writeError(w, http.StatusForbidden, "only root can send a password link to an administrator")
+		return
+	}
+	purpose, err := a.opts.Auth.SendPasswordLink(r.Context(), u)
+	switch {
+	case errors.Is(err, webauth.ErrRootPassword):
+		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, webauth.ErrUserDisabled):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		a.opts.Logger.Error("could not send a password link", "user", u.ID, "err", err)
+		writeError(w, http.StatusBadGateway, "the e-mail could not be sent; check the SMTP settings")
+	default:
+		c.event.Details = map[string]any{"purpose": purpose}
+		writeJSON(w, http.StatusOK, map[string]string{"purpose": purpose})
+	}
 }
 
 func (a *API) updateUser(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
 		Disabled *bool `json:"disabled"`
 		Unlink   bool  `json:"unlinkSSO"`
+		// ResetFactors removes the user's second factors, for someone who lost them all;
+		// their next password sign-in asks for a new one.
+		ResetFactors bool `json:"resetFactors"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		badRequest(w, err)
 		return
 	}
-	c.event.Details = map[string]any{"disabled": in.Disabled, "unlinkSSO": in.Unlink}
+	c.event.Details = map[string]any{"disabled": in.Disabled, "unlinkSSO": in.Unlink, "resetFactors": in.ResetFactors}
 	id := r.PathValue("id")
+	if in.ResetFactors {
+		// Checked before any change, so a refused request changes nothing.
+		target, err := a.opts.Store.UserByID(r.Context(), id)
+		switch {
+		case err != nil:
+			a.fail(w, err)
+			return
+		case target.IsRoot:
+			writeError(w, http.StatusForbidden, "root's second factors are reset from the server shell")
+			return
+		case !c.user.IsRoot && a.allowed(target, access.ActionAccessUI):
+			writeError(w, http.StatusForbidden, "only root can reset an administrator's second factors")
+			return
+		}
+	}
 	if in.Disabled != nil {
 		if id == c.user.ID && *in.Disabled {
 			writeError(w, http.StatusConflict, "you cannot disable yourself")
@@ -629,6 +698,13 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, c caller) {
 			a.fail(w, err)
 			return
 		}
+	}
+	if in.ResetFactors {
+		if err := a.opts.Store.ResetFactors(r.Context(), id); err != nil {
+			a.fail(w, err)
+			return
+		}
+		a.opts.Logger.Warn("second factors reset by an administrator", "user", id, "by", c.user.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

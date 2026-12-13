@@ -16,8 +16,8 @@ import (
 	"drawbridge/internal/ui"
 )
 
-// dummyHash is verified when the e-mail is unknown, so a wrong address takes as long as
-// a wrong password and does not reveal the root address.
+// dummyHash is verified when the e-mail is unknown or has no password, so a wrong address
+// takes as long as a wrong password and does not reveal who has an account.
 var dummyHash, _ = secret.HashPassword("drawbridge-timing-equaliser")
 
 func (s *Service) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -39,17 +39,24 @@ func (s *Service) loginPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Service) rootPage(w http.ResponseWriter, r *http.Request) {
-	s.opts.UI.Render(w, r, http.StatusOK, "login_root", ui.Page{Title: "root.title", Data: map[string]string{}})
+type passwordData struct{ Email, Next string }
+
+func (s *Service) passwordPage(w http.ResponseWriter, r *http.Request) {
+	s.opts.UI.Render(w, r, http.StatusOK, "login_password", ui.Page{
+		Title: "pw.title", Data: passwordData{Next: safeNext(r.URL.Query().Get("next"))},
+	})
 }
 
 func locked(until *time.Time) bool { return until != nil && time.Now().Before(*until) }
 
-func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
+// passwordSubmit is the first step of password sign-in, for root and for invited users
+// who chose a password. A second factor always follows.
+func (s *Service) passwordSubmit(w http.ResponseWriter, r *http.Request) {
 	email := strings.TrimSpace(r.PostFormValue("email"))
 	password := r.PostFormValue("password")
+	next := safeNext(r.PostFormValue("next"))
 	again := func(status int, key string) {
-		s.opts.UI.Render(w, r, status, "login_root", ui.Page{Title: "root.title", Error: key, Data: map[string]string{"Email": email}})
+		s.opts.UI.Render(w, r, status, "login_password", ui.Page{Title: "pw.title", Error: key, Data: passwordData{Email: email, Next: next}})
 	}
 	release, ok := s.tryHash()
 	if !ok {
@@ -58,24 +65,27 @@ func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
+	// Unknown addresses, users without a password and disabled users all get the same
+	// answer after the same amount of work.
 	u, err := s.opts.Store.UserByEmail(r.Context(), email)
-	if err != nil || !u.IsRoot {
+	var cred store.PasswordCredential
+	if err == nil && u.Active() {
+		cred, err = s.opts.Store.PasswordCredential(r.Context(), u.ID)
+	} else if err == nil {
+		err = store.ErrNotFound
+	}
+	if err != nil {
 		_, _ = secret.VerifyPassword(dummyHash, password)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
+		if !errors.Is(err, store.ErrNotFound) {
 			s.fail(w, r, err)
 			return
 		}
-		s.record(r, store.User{}, email, "auth.root.password", "", audit.Denied, false)
+		s.record(r, store.User{}, email, "auth.password", "", audit.Denied, false)
 		again(http.StatusUnauthorized, "err.login")
 		return
 	}
-	cred, err := s.opts.Store.RootCredential(r.Context(), u.ID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
 	if locked(cred.LockedUntil) || locked(cred.MFALockedUntil) {
-		s.record(r, u, "", "auth.root.password", "locked", audit.Denied, false)
+		s.record(r, u, "", "auth.password", "locked", audit.Denied, false)
 		again(http.StatusTooManyRequests, "err.locked")
 		return
 	}
@@ -89,8 +99,8 @@ func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		s.opts.Logger.Warn("root sign-in failed: wrong password", "remote", r.RemoteAddr)
-		s.record(r, u, "", "auth.root.password", "", audit.Denied, false)
+		s.opts.Logger.Warn("password sign-in failed: wrong password", "user", u.ID, "remote", r.RemoteAddr)
+		s.record(r, u, "", "auth.password", "", audit.Denied, false)
 		again(http.StatusUnauthorized, "err.login")
 		return
 	}
@@ -107,7 +117,8 @@ func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(factors) == 0 {
-		// Only possible before the first factor exists (right after setup or a reset).
+		// Only possible before the first factor exists: right after setup, after choosing
+		// a first password, or after a root reset that removed the factors.
 		if err := s.startSession(w, r, u.ID, store.SessionEnrollment); err != nil {
 			s.fail(w, r, err)
 			return
@@ -119,13 +130,20 @@ func (s *Service) rootSubmit(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, signInMode.base, http.StatusSeeOther)
+	http.Redirect(w, r, signInMode.base+"?next="+url.QueryEscape(next), http.StatusSeeOther)
 }
 
-func (s *Service) rootSignedIn(r *http.Request, u store.User) {
+// passwordSignedIn records a completed password sign-in. Root's sign-ins are also mailed
+// to the root mailbox.
+func (s *Service) passwordSignedIn(r *http.Request, u store.User) {
+	if !u.IsRoot {
+		s.opts.Logger.Info("user signed in", "user", u.ID, "provider", "password")
+		s.record(r, u, "", "auth.signin", "password", audit.OK, false)
+		return
+	}
 	s.opts.Logger.Warn("root signed in", "remote", r.RemoteAddr)
 	s.record(r, u, "", "auth.signin", "root", audit.OK, true)
-	s.notifyRoot(u.Email, "Drawbridge: root signed in",
+	s.notifyUser(u.Email, "Drawbridge: root signed in",
 		fmt.Sprintf("The root account signed in to %s at %s from %s.\n\nIf this was not you, reset the root password from the server shell and review the audit log.\n",
 			s.opts.PublicURL, time.Now().UTC().Format(time.RFC1123), r.RemoteAddr))
 }
@@ -141,18 +159,35 @@ var (
 	reauthMode = mfaMode{base: "/account/reauth", reauth: true}
 )
 
-// mfaSession returns root's session for a second-factor check in the given mode.
+// mfaSession returns the session of a password user for a second-factor check in the
+// given mode. Users who sign in through an identity provider have no second factors here.
 func (s *Service) mfaSession(w http.ResponseWriter, r *http.Request, m mfaMode) (Signed, bool) {
 	cur, ok := s.Current(r)
 	want := store.SessionPendingMFA
 	if m.reauth {
 		want = store.SessionAuthenticated
 	}
-	if !ok || !cur.User.IsRoot || cur.Session.State != want {
-		http.Redirect(w, r, "/login/root", http.StatusSeeOther)
-		return Signed{}, false
+	if ok && cur.Session.State == want {
+		has, err := s.hasPassword(r, cur.User)
+		if err != nil {
+			s.fail(w, r, err)
+			return Signed{}, false
+		}
+		if has {
+			return cur, true
+		}
 	}
-	return cur, true
+	http.Redirect(w, r, "/login/password", http.StatusSeeOther)
+	return Signed{}, false
+}
+
+// hasPassword reports whether the user signs in with a password and second factors.
+func (s *Service) hasPassword(r *http.Request, u store.User) (bool, error) {
+	_, err := s.opts.Store.PasswordCredential(r.Context(), u.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 type mfaData struct {
@@ -224,7 +259,7 @@ func (s *Service) sendCode(r *http.Request, u store.User) error {
 		return err
 	}
 	return s.opts.Mailer.Send(r.Context(), u.Email, "Drawbridge sign-in code: "+code,
-		fmt.Sprintf("Your Drawbridge code is %s. It expires in 10 minutes.\n\nIf you did not try to sign in, someone may know the root password.\n", code))
+		fmt.Sprintf("Your Drawbridge code is %s. It expires in 10 minutes.\n\nIf you did not try to sign in, someone may know your password.\n", code))
 }
 
 func sixDigits() string {
@@ -234,7 +269,7 @@ func sixDigits() string {
 
 // mfaLocked reports, and renders, a second-factor lockout.
 func (s *Service) mfaLocked(w http.ResponseWriter, r *http.Request, userID string, d mfaData) bool {
-	cred, err := s.opts.Store.RootCredential(r.Context(), userID)
+	cred, err := s.opts.Store.PasswordCredential(r.Context(), userID)
 	if err != nil {
 		s.fail(w, r, err)
 		return true
@@ -293,8 +328,8 @@ func (s *Service) mfaVerify(m mfaMode) http.HandlerFunc {
 				s.fail(w, r, err)
 				return
 			}
-			s.opts.Logger.Warn("root second-factor check failed: wrong code", "remote", r.RemoteAddr)
-			s.record(r, cur.User, "", "auth.root.mfa", "code", audit.Denied, false)
+			s.opts.Logger.Warn("second-factor check failed: wrong code", "user", cur.User.ID, "remote", r.RemoteAddr)
+			s.record(r, cur.User, "", "auth.mfa", "code", audit.Denied, false)
 			s.opts.UI.Render(w, r, http.StatusUnauthorized, "login_mfa", ui.Page{Title: "mfa.title", Error: "err.code", Data: d})
 			return
 		}
@@ -321,7 +356,7 @@ func (s *Service) passMFA(w http.ResponseWriter, r *http.Request, m mfaMode, cur
 			return
 		}
 		s.setCookie(w, sessionCookie, token, sessionTTL)
-		s.rootSignedIn(r, cur.User)
+		s.passwordSignedIn(r, cur.User)
 	}
 	if wantsJSON(r) {
 		writeJSON(w, map[string]string{"next": next})

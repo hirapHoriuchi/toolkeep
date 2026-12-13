@@ -4,9 +4,7 @@
 <input type="hidden" name="next" value="{{$.Data.Next}}">
 <button type="submit">{{t $.Lang "login.sso" .Name}}</button>
 </form>
-{{else}}
-<p class="muted">{{t .Lang "login.none"}}</p>
 {{end}}
-<hr>
-<a class="button secondary" href="/login/root">{{t .Lang "login.root"}}</a>
+{{if .Data.Providers}}<hr>{{end}}
+<a class="button{{if .Data.Providers}} secondary{{end}}" href="/login/password?next={{.Data.Next}}">{{t .Lang "login.password"}}</a>
 {{end}}

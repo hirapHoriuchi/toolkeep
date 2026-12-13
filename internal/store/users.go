@@ -87,7 +87,9 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 }
 
 // SetUserDisabled disables or re-enables a user. Disabling also ends the user's browser
-// sessions and revokes every OAuth token, so access stops immediately.
+// sessions, discards any pending password link and unused authorization codes, and
+// revokes every OAuth token, so access stops immediately and an old code cannot be
+// exchanged once the user is enabled again.
 func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -102,8 +104,14 @@ func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) e
 		if !disabled {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM web_sessions WHERE user_id = $1`, id); err != nil {
-			return err
+		for _, q := range []string{
+			`DELETE FROM web_sessions WHERE user_id = $1`,
+			`DELETE FROM password_tokens WHERE user_id = $1`,
+			`DELETE FROM oauth_codes WHERE user_id = $1`,
+		} {
+			if _, err := tx.Exec(ctx, q, id); err != nil {
+				return err
+			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, id)
 		return err
@@ -152,7 +160,7 @@ func (s *Store) CreateRoot(ctx context.Context, tokenHash []byte, email, passwor
 			}
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO root_credentials (user_id, password_hash) VALUES ($1, $2)`, u.ID, passwordHash); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO password_credentials (user_id, password_hash) VALUES ($1, $2)`, u.ID, passwordHash); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE instance SET setup_token_hash = NULL`)
@@ -161,18 +169,20 @@ func (s *Store) CreateRoot(ctx context.Context, tokenHash []byte, email, passwor
 	return u, err
 }
 
-// RootCredential holds root's password hash and both lockouts.
-type RootCredential struct {
+// PasswordCredential holds a user's password hash and both lockouts. Root always has
+// one; other users have one once they have accepted an invitation.
+type PasswordCredential struct {
 	PasswordHash   string     `db:"password_hash"`
 	LockedUntil    *time.Time `db:"locked_until"`
 	MFALockedUntil *time.Time `db:"mfa_locked_until"`
 }
 
-// RootCredential returns the credential of the root user.
-func (s *Store) RootCredential(ctx context.Context, userID string) (RootCredential, error) {
+// PasswordCredential returns a user's password credential, or ErrNotFound if the user
+// has no password.
+func (s *Store) PasswordCredential(ctx context.Context, userID string) (PasswordCredential, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT password_hash, locked_until, mfa_locked_until FROM root_credentials WHERE user_id = $1`, userID)
-	return one[RootCredential](rows, err)
+		`SELECT password_hash, locked_until, mfa_locked_until FROM password_credentials WHERE user_id = $1`, userID)
+	return one[PasswordCredential](rows, err)
 }
 
 // Lockout settings: after Max consecutive failures, the step is locked for For.
@@ -181,7 +191,7 @@ type Lockout struct {
 	For time.Duration
 }
 
-// RecordPasswordFailure counts a wrong root password, locking the password step when
+// RecordPasswordFailure counts a wrong password, locking the password step when
 // the limit is reached.
 func (s *Store) RecordPasswordFailure(ctx context.Context, userID string, l Lockout) error {
 	return s.recordFailure(ctx, userID, l, "failed_attempts", "locked_until")
@@ -195,7 +205,7 @@ func (s *Store) RecordMFAFailure(ctx context.Context, userID string, l Lockout) 
 
 func (s *Store) recordFailure(ctx context.Context, userID string, l Lockout, counter, until string) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE root_credentials SET
+		UPDATE password_credentials SET
 			`+counter+` = CASE WHEN `+counter+` + 1 >= $2 THEN 0 ELSE `+counter+` + 1 END,
 			`+until+`   = CASE WHEN `+counter+` + 1 >= $2 THEN now() + $3 * interval '1 second' ELSE `+until+` END
 		WHERE user_id = $1`, userID, l.Max, seconds(l.For))
@@ -204,14 +214,14 @@ func (s *Store) recordFailure(ctx context.Context, userID string, l Lockout, cou
 
 // ResetPasswordFailures clears the password counter after a correct password.
 func (s *Store) ResetPasswordFailures(ctx context.Context, userID string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE root_credentials SET failed_attempts = 0, locked_until = NULL WHERE user_id = $1`, userID)
+	_, err := s.pool.Exec(ctx, `UPDATE password_credentials SET failed_attempts = 0, locked_until = NULL WHERE user_id = $1`, userID)
 	return err
 }
 
 // ResetAllFailures clears both counters once sign-in has fully succeeded.
 func (s *Store) ResetAllFailures(ctx context.Context, userID string) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE root_credentials SET failed_attempts = 0, locked_until = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL
+		UPDATE password_credentials SET failed_attempts = 0, locked_until = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL
 		WHERE user_id = $1`, userID)
 	return err
 }
@@ -238,7 +248,7 @@ func (s *Store) ResetRoot(ctx context.Context, passwordHash string, removeFactor
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE root_credentials SET password_hash = $2, failed_attempts = 0, locked_until = NULL,
+			UPDATE password_credentials SET password_hash = $2, failed_attempts = 0, locked_until = NULL,
 				mfa_failed_attempts = 0, mfa_locked_until = NULL, updated_at = now() WHERE user_id = $1`,
 			u.ID, passwordHash); err != nil {
 			return err

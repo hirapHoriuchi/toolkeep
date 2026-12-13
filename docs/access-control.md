@@ -8,7 +8,7 @@ wins.
 
 | | What it is |
 | - | - |
-| **User** | A person invited by e-mail, signing in through single sign-on. |
+| **User** | A person invited by e-mail, signing in through single sign-on or with a password and a second factor. |
 | **Group** | A set of users ("who"). |
 | **Tool set** | A named set of tools and skills ("what"), e.g. `wiki/get_*`, `ads/report_*`, `mgw:skill/code-review`. |
 | **Policy** | A JSON document of Allow/Deny statements, attached to users or groups. |

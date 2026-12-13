@@ -15,9 +15,10 @@ func seconds(d time.Duration) int64 { return int64(d.Seconds()) }
 
 // Session states.
 const (
-	// SessionEnrollment is root without any second factor; it may only register one.
+	// SessionEnrollment is a password user without any second factor; it may only
+	// register one.
 	SessionEnrollment = "enrollment"
-	// SessionPendingMFA is root after the password, before the second factor.
+	// SessionPendingMFA is a password user after the password, before the second factor.
 	SessionPendingMFA = "pending_mfa"
 	// SessionAuthenticated is fully signed in.
 	SessionAuthenticated = "authenticated"
@@ -60,8 +61,8 @@ func (s *Store) CompleteMFA(ctx context.Context, oldHash, newHash []byte, ttl ti
 	return s.promote(ctx, oldHash, newHash, SessionPendingMFA, ttl, false)
 }
 
-// CompleteEnrollment upgrades the enrollment session that registered root's first second
-// factor to an authenticated one under a new token, and ends every other enrollment
+// CompleteEnrollment upgrades the enrollment session that registered a user's first
+// second factor to an authenticated one under a new token, and ends every other enrollment
 // session: they were obtained with the password alone.
 func (s *Store) CompleteEnrollment(ctx context.Context, oldHash, newHash []byte, ttl time.Duration) error {
 	return s.promote(ctx, oldHash, newHash, SessionEnrollment, ttl, true)
@@ -130,6 +131,7 @@ func (s *Store) DeleteExpired(ctx context.Context) error {
 		`DELETE FROM web_sessions WHERE expires_at < now()`,
 		`DELETE FROM email_otps WHERE expires_at < now()`,
 		`DELETE FROM auth_ceremonies WHERE expires_at < now()`,
+		`DELETE FROM password_tokens WHERE expires_at < now()`,
 		`DELETE FROM oauth_codes WHERE expires_at < now()`,
 		`DELETE FROM oauth_tokens WHERE expires_at < now() - interval '1 day'`,
 		`DELETE FROM personal_tokens WHERE expires_at < now() - interval '1 day'`,

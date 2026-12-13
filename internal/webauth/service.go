@@ -1,5 +1,6 @@
-// Package webauth handles browser sign-in: first-run setup, root sign-in with a second
-// factor, single sign-on through identity providers, and the account security page.
+// Package webauth handles browser sign-in: first-run setup, password sign-in with a
+// second factor (root, and users an administrator invited), single sign-on through
+// identity providers, password links, and the account security page.
 package webauth
 
 import (
@@ -28,19 +29,19 @@ import (
 // Session lifetimes and limits.
 const (
 	sessionTTL      = 12 * time.Hour
-	pendingTTL      = 10 * time.Minute // between root password and second factor
-	enrollmentTTL   = time.Hour        // root registering its first second factor
+	pendingTTL      = 10 * time.Minute // between password and second factor
+	enrollmentTTL   = time.Hour        // a password user registering a first second factor
 	flowCookieTTL   = 10 * time.Minute // SSO and WebAuthn ceremonies
 	emailCodeTTL    = 10 * time.Minute
 	maxCodeAttempts = 5
-	// reauthWindow is how recently root must have passed a second factor to add or
-	// remove one.
+	// reauthWindow is how recently a password user must have passed a second factor to
+	// add or remove one.
 	reauthWindow = 10 * time.Minute
 	// maxPasswordHashing bounds concurrent Argon2id work from unauthenticated requests.
 	maxPasswordHashing = 4
 )
 
-// Root lockouts, counted separately for the password and the second factor.
+// Lockouts of password users, counted separately for the password and the second factor.
 var (
 	passwordLockout = store.Lockout{Max: 5, For: 15 * time.Minute}
 	mfaLockout      = store.Lockout{Max: 5, For: 15 * time.Minute}
@@ -62,7 +63,7 @@ type Options struct {
 	Logger    *slog.Logger
 	// HTTPClient reaches identity providers; it should honour the outbound proxy.
 	HTTPClient *http.Client
-	// Audit records sign-ins and changes to root's second factors; nil records nothing.
+	// Audit records sign-ins and changes to second factors; nil records nothing.
 	Audit *audit.Recorder
 }
 
@@ -72,6 +73,7 @@ type Service struct {
 	secure   bool               // cookies get the Secure flag when the public URL is HTTPS
 	webauthn *webauthn.WebAuthn // nil when security keys cannot work on the public URL
 	hashing  chan struct{}      // semaphore for password hashing
+	mailing  chan struct{}      // semaphore for reset requests handled in the background
 
 	oidcMu    sync.Mutex
 	oidcCache map[string]*oidcClient // provider ID -> discovered configuration
@@ -106,6 +108,7 @@ func New(opts Options) (*Service, error) {
 		secure:    opts.PublicURL.Scheme == "https",
 		webauthn:  wa,
 		hashing:   make(chan struct{}, maxPasswordHashing),
+		mailing:   make(chan struct{}, maxBackgroundMail),
 		oidcCache: map[string]*oidcClient{},
 	}, nil
 }
@@ -116,13 +119,20 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /setup", s.setupPage)
 	mux.HandleFunc("POST /setup", s.setupSubmit)
 	mux.HandleFunc("GET /login", s.loginPage)
-	mux.HandleFunc("GET /login/root", s.rootPage)
-	mux.HandleFunc("POST /login/root", s.rootSubmit)
+	mux.HandleFunc("GET /login/password", s.passwordPage)
+	mux.HandleFunc("POST /login/password", s.passwordSubmit)
+	mux.HandleFunc("GET /login/root", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/login/password", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /password/forgot", s.forgotPage)
+	mux.HandleFunc("POST /password/forgot", s.forgotSubmit)
+	mux.HandleFunc("GET /password/set", s.setPage)
+	mux.HandleFunc("POST /password/set", s.setSubmit)
 	mux.HandleFunc("POST /login/sso/{id}", s.ssoStart)
 	mux.HandleFunc("GET /login/sso/callback", s.ssoCallback)
 	mux.HandleFunc("POST /logout", s.logout)
-	// The second-factor check serves two purposes: finishing root sign-in, and
-	// re-confirming before root changes its second factors.
+	// The second-factor check serves two purposes: finishing password sign-in, and
+	// re-confirming before a password user changes their second factors.
 	for _, m := range []mfaMode{signInMode, reauthMode} {
 		mux.HandleFunc("GET "+m.base, s.mfaPage(m))
 		mux.HandleFunc("POST "+m.base+"/email", s.mfaSendEmail(m))
@@ -175,7 +185,8 @@ func (s *Service) Current(r *http.Request) (Signed, bool) {
 }
 
 // RequireUser returns the fully signed-in user, or redirects and returns false. An
-// enrollment session (root without a second factor) is sent to the account page.
+// enrollment session (a password user without a second factor) is sent to the account
+// page.
 func (s *Service) RequireUser(w http.ResponseWriter, r *http.Request) (store.User, bool) {
 	cur, ok := s.Current(r)
 	if !ok {
@@ -317,8 +328,9 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
 	s.opts.UI.Error(w, r, http.StatusInternalServerError, "err.generic")
 }
 
-// notifyRoot e-mails the root mailbox about a security event, without delaying the request.
-func (s *Service) notifyRoot(to, subject, body string) {
+// notifyUser e-mails a user about a security event on their account, without delaying
+// the request.
+func (s *Service) notifyUser(to, subject, body string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()

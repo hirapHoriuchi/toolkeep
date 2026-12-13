@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +39,36 @@ type env struct {
 	rules  *access.Engine
 	tokens *tokens.Service
 	url    string
+	mail   *captureMail
+}
+
+// captureMail records recipients instead of sending, or fails like an SMTP outage.
+type captureMail struct {
+	mu   sync.Mutex
+	fail bool
+	to   []string
+}
+
+func (m *captureMail) Send(_ context.Context, to, _, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail {
+		return errors.New("smtp unavailable")
+	}
+	m.to = append(m.to, to)
+	return nil
+}
+
+func (m *captureMail) setFail(fail bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fail = fail
+}
+
+func (m *captureMail) recipients() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string{}, m.to...)
 }
 
 func newEnv(t *testing.T) *env {
@@ -46,7 +78,8 @@ func newEnv(t *testing.T) *env {
 	box, _ := secret.NewBox(bytes.Repeat([]byte{3}, secret.KeySize))
 	pages, _ := ui.New(logger)
 	public, _ := url.Parse("http://gw.test")
-	web, err := webauth.New(webauth.Options{Store: db, Box: box, UI: pages, PublicURL: public, Logger: logger})
+	mail := &captureMail{}
+	web, err := webauth.New(webauth.Options{Store: db, Box: box, Mailer: mail, UI: pages, PublicURL: public, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +105,7 @@ func newEnv(t *testing.T) *env {
 	})
 	ts := httptest.NewServer(api)
 	t.Cleanup(ts.Close)
-	return &env{t: t, db: db, rules: rules, tokens: personal, url: ts.URL}
+	return &env{t: t, db: db, rules: rules, tokens: personal, url: ts.URL, mail: mail}
 }
 
 // session signs a user in and returns their session cookie value.
@@ -466,6 +499,107 @@ func TestUsers(t *testing.T) {
 	}
 	if code := e.do(s, "PATCH", "/api/admin/users/"+root.ID, map[string]any{"disabled": true}, nil); code != http.StatusConflict {
 		t.Errorf("disabling yourself: %d", code)
+	}
+}
+
+func TestPasswordLinks(t *testing.T) {
+	e := newEnv(t)
+	root := e.root()
+	s := e.session(root)
+	type userRow struct{ ID, Email, Password string }
+	list := func() map[string]userRow {
+		var rows []userRow
+		if code := e.do(s, "GET", "/api/admin/users", nil, &rows); code != http.StatusOK {
+			t.Fatalf("list: %d", code)
+		}
+		out := map[string]userRow{}
+		for _, r := range rows {
+			out[r.Email] = r
+		}
+		return out
+	}
+
+	var ann struct{ ID string }
+	if code := e.do(s, "POST", "/api/admin/users", map[string]any{"email": "ann@example.com", "invite": true}, &ann); code != http.StatusOK {
+		t.Fatalf("add with invitation: %d", code)
+	}
+	if got := e.mail.recipients(); len(got) != 1 || got[0] != "ann@example.com" {
+		t.Errorf("invitation recipients: %v", got)
+	}
+	if users := list(); users["ann@example.com"].Password != store.PasswordInvited || users["root@example.com"].Password != store.PasswordSet {
+		t.Errorf("password states: %+v", users)
+	}
+
+	// When mail cannot be sent, the user still exists but no invitation is pending.
+	e.mail.setFail(true)
+	if code := e.do(s, "POST", "/api/admin/users", map[string]any{"email": "bob@example.com", "invite": true}, nil); code != http.StatusBadGateway {
+		t.Errorf("add while SMTP is down: %d", code)
+	}
+	bob, ok := list()["bob@example.com"]
+	if !ok || bob.Password != "" {
+		t.Errorf("bob after failed invitation: %+v (exists %v)", bob, ok)
+	}
+	if code := e.do(s, "POST", "/api/admin/users/"+bob.ID+"/password-link", nil, nil); code != http.StatusBadGateway {
+		t.Errorf("link while SMTP is down: %d", code)
+	}
+	e.mail.setFail(false)
+
+	var sent struct{ Purpose string }
+	if code := e.do(s, "POST", "/api/admin/users/"+bob.ID+"/password-link", nil, &sent); code != http.StatusOK || sent.Purpose != store.PasswordInvite {
+		t.Errorf("resend: %d %+v", code, sent)
+	}
+	if code := e.do(s, "POST", "/api/admin/users/"+root.ID+"/password-link", nil, nil); code != http.StatusForbidden {
+		t.Errorf("link for root: %d", code)
+	}
+
+	// A partial administrator may invite ordinary users, but not open a new way into an
+	// administrator's account.
+	helper, _ := e.db.CreateUser(ctx, "helper@example.com", "")
+	boss, _ := e.db.CreateUser(ctx, "boss@example.com", "")
+	err := e.db.ApplyAccess(ctx, store.AccessConfig{
+		Policies: []store.PolicyConfig{{Name: "UserAdmin", Document: json.RawMessage(
+			`{"statements":[{"effect":"Allow","actions":["admin:AccessUI","admin:ManageUsers"],"resources":["mgw:admin"]}]}`)}},
+		Attachments: []store.AttachmentConfig{{Policy: "UserAdmin", User: helper.Email}, {Policy: "AdministratorAccess", User: boss.Email}},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.rules.Reload(ctx)
+	hs := e.session(helper)
+	if code := e.do(hs, "POST", "/api/admin/users/"+boss.ID+"/password-link", nil, nil); code != http.StatusForbidden {
+		t.Errorf("partial admin sent a link to an administrator: %d", code)
+	}
+	if code := e.do(hs, "POST", "/api/admin/users/"+ann.ID+"/password-link", nil, nil); code != http.StatusOK {
+		t.Errorf("partial admin inviting an ordinary user: %d", code)
+	}
+
+	// Resetting second factors follows the same rule, and root's are reset from the shell.
+	if _, err := e.db.AddFactor(ctx, ann.ID, store.FactorTOTP, "phone", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.do(hs, "PATCH", "/api/admin/users/"+boss.ID, map[string]any{"resetFactors": true}, nil); code != http.StatusForbidden {
+		t.Errorf("partial admin reset an administrator's factors: %d", code)
+	}
+	if code := e.do(s, "PATCH", "/api/admin/users/"+root.ID, map[string]any{"resetFactors": true}, nil); code != http.StatusForbidden {
+		t.Errorf("reset root's factors: %d", code)
+	}
+	if code := e.do(hs, "PATCH", "/api/admin/users/"+ann.ID, map[string]any{"resetFactors": true}, nil); code != http.StatusNoContent {
+		t.Errorf("reset an ordinary user's factors: %d", code)
+	}
+	if f, _ := e.db.Factors(ctx, ann.ID); len(f) != 0 {
+		t.Errorf("factors after reset: %+v", f)
+	}
+
+	// The operation is audited under its own name.
+	var got struct{ Events []store.AuditEvent }
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		e.do(s, "GET", "/api/admin/audit?action=admin.users.password-link.create", nil, &got)
+		if len(got.Events) >= 5 {
+			break
+		}
+	}
+	if len(got.Events) < 5 {
+		t.Errorf("password link events: %+v", got.Events)
 	}
 }
 

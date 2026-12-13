@@ -93,10 +93,10 @@ func TestCrossOriginBlocksForeignPosts(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	if code := post("/login/root", "cross-site"); code != http.StatusForbidden {
+	if code := post("/login/password", "cross-site"); code != http.StatusForbidden {
 		t.Errorf("cross-site form post: %d, want 403", code)
 	}
-	if code := post("/login/root", "same-origin"); code != http.StatusOK {
+	if code := post("/login/password", "same-origin"); code != http.StatusOK {
 		t.Errorf("same-origin post: %d", code)
 	}
 	if code := post("/oauth/token", "cross-site"); code != http.StatusOK {

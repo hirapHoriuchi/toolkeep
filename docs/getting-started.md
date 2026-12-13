@@ -17,7 +17,7 @@ Set at least:
 | `DRAWBRIDGE_PUBLIC_URL` | How users reach the gateway, e.g. `https://mcp.example.com`. It is also the OAuth issuer. |
 | `DRAWBRIDGE_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up** (see [Operations](operations.md)). |
 | `POSTGRES_PASSWORD` | A long random value. |
-| `DRAWBRIDGE_SMTP_URL`, `DRAWBRIDGE_SMTP_FROM` | Mail for root's e-mail codes, security notices and change digests. |
+| `DRAWBRIDGE_SMTP_URL`, `DRAWBRIDGE_SMTP_FROM` | Mail for e-mail codes, password invitations and resets, security notices and change digests. |
 
 ```sh
 docker compose -f deploy/compose.yml up -d
@@ -67,6 +67,13 @@ docker compose -f deploy/compose.yml exec drawbridge /drawbridge users add ann@e
 On first sign-in the provider account is bound to the user for good (by the provider's
 immutable subject, not the e-mail). `drawbridge users unlink` resets that, e.g. after the
 account was recreated at the provider.
+
+Without an identity provider, tick **E-mail an invitation to sign in with a password**
+when adding the user (or use **Send invitation** later). The user follows the e-mailed
+link, chooses a password and registers a second factor; afterwards they sign in with
+**Sign in with e-mail and password**. This needs SMTP. **Send password reset** e-mails
+a new link to a user who forgot their password; users can also request one from the
+sign-in page. Only root may send these links to someone with administrative rights.
 
 ## 5. Register upstream MCP servers
 
@@ -140,7 +147,8 @@ Any other client sends `Authorization: Bearer dbp_...` to `https://<gateway>/mcp
 
 A token acts as its user, with exactly the user's access; tool calls are audited under
 the user. It works until it expires (at most `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS`, 90 by
-default), an administrator revokes it (**Users** → **Tokens**) or the user is disabled.
+default), an administrator revokes it (**Users** → **Tokens**), the user is disabled, or
+the user's password or second factors are reset.
 Issuing needs `admin:IssueTokens` (part of `AdministratorAccess`); only root may issue
 tokens for users with administrative rights, and root itself cannot have one. A user
 who connects only with a token never visits `/connections`, so servers where each user

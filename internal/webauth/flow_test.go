@@ -13,8 +13,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"drawbridge/internal/secret"
+	"drawbridge/internal/store"
 	"drawbridge/internal/testutil/testdb"
 	"drawbridge/internal/ui"
 	"drawbridge/internal/webauth"
@@ -26,30 +28,71 @@ const (
 	setupToken   = "dummy-setup-token"
 )
 
-// mailbox captures e-mail instead of sending it.
+// mailbox captures e-mail instead of sending it. Security notices are sent in the
+// background, so lookups search the newest message that matches.
 type mailbox struct {
 	mu   sync.Mutex
-	last string
+	sent []sentMail
 }
 
-func (m *mailbox) Send(_ context.Context, _, _, body string) error {
+type sentMail struct{ to, body string }
+
+func (m *mailbox) Send(_ context.Context, to, _, body string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.last = body
+	m.sent = append(m.sent, sentMail{to, body})
 	return nil
 }
 
-var codePattern = regexp.MustCompile(`\b(\d{6})\b`)
+// count returns how many messages were sent.
+func (m *mailbox) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sent)
+}
+
+// find returns the first submatch of the newest message matching re, and its recipient.
+func (m *mailbox) find(re *regexp.Regexp) (match, to string, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := len(m.sent) - 1; i >= 0; i-- {
+		if c := re.FindStringSubmatch(m.sent[i].body); c != nil {
+			return c[1], m.sent[i].to, true
+		}
+	}
+	return "", "", false
+}
+
+var (
+	codePattern = regexp.MustCompile(`\b(\d{6})\b`)
+	linkPattern = regexp.MustCompile(`https?://\S+(/password/set\?token=\S+)`)
+)
 
 func (m *mailbox) code(t *testing.T) string {
 	t.Helper()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	c := codePattern.FindStringSubmatch(m.last)
-	if c == nil {
-		t.Fatalf("no code in mail %q", m.last)
+	c, _, ok := m.find(codePattern)
+	if !ok {
+		t.Fatal("no code in any mail")
 	}
-	return c[1]
+	return c
+}
+
+// waitLink waits for a new password link mailed after the first `after` messages, as
+// reset requests are handled in the background. It returns the link's path and recipient.
+func (m *mailbox) waitLink(t *testing.T, after int) (string, string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		m.mu.Lock()
+		for i := len(m.sent) - 1; i >= after; i-- {
+			if c := linkPattern.FindStringSubmatch(m.sent[i].body); c != nil {
+				m.mu.Unlock()
+				return c[1], m.sent[i].to
+			}
+		}
+		m.mu.Unlock()
+	}
+	t.Fatal("no password link was mailed")
+	return "", ""
 }
 
 type site struct {
@@ -57,6 +100,8 @@ type site struct {
 	url    string
 	client *http.Client
 	mail   *mailbox
+	db     *store.Store
+	svc    *webauth.Service
 }
 
 func newSite(t *testing.T) *site {
@@ -83,7 +128,7 @@ func newSite(t *testing.T) *site {
 	}
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &site{t: t, url: ts.URL, client: client, mail: mail}
+	return &site{t: t, url: ts.URL, client: client, mail: mail, db: db, svc: svc}
 }
 
 // post submits a form and returns the status, redirect target and body.
@@ -162,7 +207,7 @@ func TestRootSignInWithEmailCode(t *testing.T) {
 	}
 
 	s.post("/logout", nil)
-	if code, loc, _ := s.post("/login/root", url.Values{"email": {rootEmail}, "password": {rootPassword}}); code != http.StatusSeeOther || loc != "/login/mfa" {
+	if code, loc, _ := s.post("/login/password", url.Values{"email": {rootEmail}, "password": {rootPassword}}); code != http.StatusSeeOther || loc != "/login/mfa?next=%2Faccount" {
 		t.Fatalf("password step: %d %s", code, loc)
 	}
 	pending := s.sessionCookie()
@@ -190,11 +235,11 @@ func TestRootLockout(t *testing.T) {
 	s.setup()
 	s.post("/logout", nil)
 	for range 5 {
-		if code, _, _ := s.post("/login/root", url.Values{"email": {rootEmail}, "password": {"wrong-password-123"}}); code != http.StatusUnauthorized {
+		if code, _, _ := s.post("/login/password", url.Values{"email": {rootEmail}, "password": {"wrong-password-123"}}); code != http.StatusUnauthorized {
 			t.Fatalf("wrong password: %d", code)
 		}
 	}
-	if code, _, _ := s.post("/login/root", url.Values{"email": {rootEmail}, "password": {rootPassword}}); code != http.StatusTooManyRequests {
+	if code, _, _ := s.post("/login/password", url.Values{"email": {rootEmail}, "password": {rootPassword}}); code != http.StatusTooManyRequests {
 		t.Errorf("correct password while locked: %d, want 429", code)
 	}
 }
@@ -203,8 +248,8 @@ func TestUnknownEmailLooksLikeWrongPassword(t *testing.T) {
 	s := newSite(t)
 	s.setup()
 	s.post("/logout", nil)
-	_, _, unknown := s.post("/login/root", url.Values{"email": {"nobody@example.com"}, "password": {rootPassword}})
-	_, _, wrong := s.post("/login/root", url.Values{"email": {rootEmail}, "password": {"wrong-password-123"}})
+	_, _, unknown := s.post("/login/password", url.Values{"email": {"nobody@example.com"}, "password": {rootPassword}})
+	_, _, wrong := s.post("/login/password", url.Values{"email": {rootEmail}, "password": {"wrong-password-123"}})
 	if !strings.Contains(unknown, "wrong") || !strings.Contains(wrong, "wrong") {
 		t.Error("both failures must show the same message")
 	}
@@ -237,7 +282,7 @@ func TestMFALockoutSurvivesPasswordReentry(t *testing.T) {
 	s.setup()
 	s.enrolEmail()
 	for round := range 4 {
-		if code, _, _ := s.post("/login/root", url.Values{"email": {rootEmail}, "password": {rootPassword}}); code != http.StatusSeeOther {
+		if code, _, _ := s.post("/login/password", url.Values{"email": {rootEmail}, "password": {rootPassword}}); code != http.StatusSeeOther {
 			if round == 0 {
 				t.Fatalf("password step: %d", code)
 			}
@@ -260,7 +305,7 @@ func TestEnrollmentSessionCannotReachOtherPages(t *testing.T) {
 	if code, _, _ := s.get("/account"); code != http.StatusOK {
 		t.Errorf("account page: %d", code)
 	}
-	if code, loc, _ := s.get("/account/reauth"); code != http.StatusSeeOther || loc != "/login/root" {
+	if code, loc, _ := s.get("/account/reauth"); code != http.StatusSeeOther || loc != "/login/password" {
 		t.Errorf("reauth from enrollment: %d %s", code, loc)
 	}
 }

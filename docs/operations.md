@@ -55,6 +55,14 @@ This sets a new password, clears lockouts, signs root out everywhere and (with
 `-remove-factors`) makes root register a new second factor. Changes from the shell are
 written to the audit log as `cli.*` events.
 
+Other password users reset their password from the sign-in page (**Forgot your
+password?**), or an administrator sends them a reset link from **Users**. A reset keeps
+their second factors. For a user who lost every second factor, an administrator uses
+**Reset second factors** in **Users** after confirming who is asking; the user's next
+password sign-in asks for a new one. Only root may do either for someone with
+administrative rights. Both sign the user out of browsers and MCP clients and revoke
+their personal access tokens, so a client that used a token needs a new one.
+
 ## Upstream outages
 
 A server that cannot be reached keeps its last known tool list; calls fail with a short
