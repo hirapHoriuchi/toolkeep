@@ -23,11 +23,25 @@ func connectClient(t *testing.T, s *store.Store, u store.User, c store.OAuthClie
 	return access
 }
 
+// issuePersonalToken gives the user a personal access token and returns its hash.
+func issuePersonalToken(t *testing.T, s *store.Store, u store.User, name string) []byte {
+	t.Helper()
+	h := secret.Hash(name + "-personal")
+	if _, err := s.CreatePersonalToken(ctx, u.ID, name, h, time.Hour, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupPersonalToken(ctx, h); err != nil {
+		t.Fatalf("fresh personal token: %v", err)
+	}
+	return h
+}
+
 func TestPasswordChangesSignMCPClientsOut(t *testing.T) {
 	s, u, c := oauthFixture(t)
 
-	// Choosing a password through a link revokes existing grants.
+	// Choosing a password through a link revokes existing grants and personal tokens.
 	access := connectClient(t, s, u, c, "00000000-0000-0000-0000-0000000000a1", "before-password")
+	personal := issuePersonalToken(t, s, u, "before-password")
 	link := secret.Hash("link")
 	if err := s.IssuePasswordToken(ctx, u.ID, store.PasswordInvite, link, time.Hour, 0); err != nil {
 		t.Fatal(err)
@@ -38,14 +52,34 @@ func TestPasswordChangesSignMCPClientsOut(t *testing.T) {
 	if _, err := s.LookupAccessToken(ctx, access); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("token survived a password change: %v", err)
 	}
+	if _, err := s.LookupPersonalToken(ctx, personal); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("personal token survived a password change: %v", err)
+	}
 
 	// So does resetting the second factors.
 	access = connectClient(t, s, u, c, "00000000-0000-0000-0000-0000000000a2", "before-factor-reset")
+	personal = issuePersonalToken(t, s, u, "before-factor-reset")
 	if err := s.ResetFactors(ctx, u.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.LookupAccessToken(ctx, access); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("token survived a factor reset: %v", err)
+	}
+	if _, err := s.LookupPersonalToken(ctx, personal); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("personal token survived a factor reset: %v", err)
+	}
+
+	// Another user's token is untouched.
+	other, err := s.CreateUser(ctx, "dave@example.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := issuePersonalToken(t, s, other, "bystander")
+	if err := s.ResetFactors(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupPersonalToken(ctx, kept); err != nil {
+		t.Errorf("another user's token was revoked: %v", err)
 	}
 }
 

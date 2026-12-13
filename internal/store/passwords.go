@@ -64,20 +64,27 @@ func (s *Store) PasswordLinkFor(ctx context.Context, tokenHash []byte) (Password
 	return l, err
 }
 
-// signOutEverywhere ends a user's browser sessions and revokes every OAuth grant, so
-// MCP clients must sign in again too.
+// signOutEverywhere ends a user's browser sessions, revokes every OAuth grant and
+// deletes every personal access token, so MCP clients must sign in again or be given a
+// new token. Tokens go too because whoever held the old credentials may have used them
+// to obtain one, and a reset is meant to leave nothing of theirs working.
 func signOutEverywhere(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM web_sessions WHERE user_id = $1`, userID); err != nil {
-		return err
+	for _, q := range []string{
+		`DELETE FROM web_sessions WHERE user_id = $1`,
+		`UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+		`DELETE FROM personal_tokens WHERE user_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, userID); err != nil {
+			return err
+		}
 	}
-	_, err := tx.Exec(ctx, `UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, userID)
-	return err
+	return nil
 }
 
 // SetPasswordWithToken consumes a one-time link and sets the user's password, in one
 // transaction. It clears the password lockout (not the second-factor one) and signs the
-// user out everywhere, browsers and MCP clients alike. It returns ErrNotFound if the
-// link is unknown, used or expired.
+// user out everywhere: browsers, MCP clients and personal access tokens alike. It
+// returns ErrNotFound if the link is unknown, used or expired.
 func (s *Store) SetPasswordWithToken(ctx context.Context, tokenHash []byte, passwordHash string) (PasswordLink, error) {
 	var l PasswordLink
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -106,9 +113,9 @@ func (s *Store) SetPasswordWithToken(ctx context.Context, tokenHash []byte, pass
 }
 
 // ResetFactors removes every second factor of a user other than root, with pending
-// e-mail codes and the second-factor lockout, and signs the user out everywhere. The
-// user's next password sign-in then asks for a new factor. Root is reset from the
-// server shell.
+// e-mail codes and the second-factor lockout, and signs the user out everywhere,
+// personal access tokens included. The user's next password sign-in then asks for a new
+// factor. Root is reset from the server shell.
 func (s *Store) ResetFactors(ctx context.Context, userID string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var isRoot bool

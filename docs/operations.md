@@ -60,7 +60,8 @@ password?**), or an administrator sends them a reset link from **Users**. A rese
 their second factors. For a user who lost every second factor, an administrator uses
 **Reset second factors** in **Users** after confirming who is asking; the user's next
 password sign-in asks for a new one. Only root may do either for someone with
-administrative rights.
+administrative rights. Both sign the user out of browsers and MCP clients and revoke
+their personal access tokens, so a client that used a token needs a new one.
 
 ## Upstream outages
 
