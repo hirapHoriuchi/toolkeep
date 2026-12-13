@@ -771,18 +771,28 @@ func TestIssuingTokensNeedsItsOwnPermission(t *testing.T) {
 		t.Errorf("list with admin:ManageUsers: %d", code)
 	}
 
-	// An issuer may issue for ordinary users, but not for anyone with administrative
-	// rights: that would let them act as a more privileged administrator.
+	// Nor is it enough to issue one for yourself.
+	if code := issue(e.session(manager), manager); code != http.StatusForbidden {
+		t.Errorf("issue for oneself without admin:IssueTokens: %d", code)
+	}
+
+	// An issuer may issue for ordinary users and for themselves, but not for anyone
+	// else with administrative rights: that would let them act as a more privileged
+	// administrator.
 	issuer, _ := e.db.CreateUser(ctx, "issuer@example.com", "")
 	e.grant(issuer, "Issuers", "admin:AccessUI", "admin:ManageUsers", "admin:IssueTokens")
 	s := e.session(issuer)
 	if code := issue(s, plain); code != http.StatusOK {
 		t.Errorf("issue for an ordinary user: %d", code)
 	}
-	for _, target := range []store.User{manager, issuer} {
-		if code := issue(s, target); code != http.StatusForbidden {
-			t.Errorf("issue for %s: %d", target.Email, code)
-		}
+	if code := issue(s, issuer); code != http.StatusOK {
+		t.Errorf("issue for oneself: %d", code)
+	}
+	if list, _ := e.db.PersonalTokens(ctx, issuer.ID); len(list) != 1 {
+		t.Errorf("own tokens = %+v", list)
+	}
+	if code := issue(s, manager); code != http.StatusForbidden {
+		t.Errorf("issue for another administrator: %d", code)
 	}
 	if list, _ := e.db.PersonalTokens(ctx, manager.ID); len(list) != 0 {
 		t.Errorf("refused issuance created tokens: %+v", list)

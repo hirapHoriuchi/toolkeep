@@ -149,8 +149,9 @@ A token acts as its user, with exactly the user's access; tool calls are audited
 the user. It works until it expires (at most `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS`, 90 by
 default), an administrator revokes it (**Users** → **Tokens**), the user is disabled, or
 the user's password or second factors are reset.
-Issuing needs `admin:IssueTokens` (part of `AdministratorAccess`); only root may issue
-tokens for users with administrative rights, and root itself cannot have one. A user
+Issuing needs `admin:IssueTokens` (part of `AdministratorAccess`). Administrators may
+issue tokens for themselves; only root may issue them for other users with
+administrative rights, and root itself cannot have one. A user
 who connects only with a token never visits `/connections`, so servers where each user
 connects their own account are not available to them. Prefer OAuth sign-in wherever
 the client supports it: a token is a long-lived secret that has to be stored somewhere.

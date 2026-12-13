@@ -558,9 +558,13 @@ func TestPersonalAccessToken(t *testing.T) {
 		t.Errorf("call with the token: %q (isError=%v)", out, isErr)
 	}
 
-	// Only root may issue tokens for administrators, and plain users may not issue any.
-	if code := do("POST", "/users/"+ids[adminUser]+"/tokens", map[string]any{"name": "x", "days": 7}, nil); code != http.StatusForbidden {
-		t.Errorf("administrator issuing for an administrator: %d", code)
+	// An administrator may issue a token for themselves (only root may issue one for
+	// another administrator), and plain users may not issue any.
+	var own struct{ Info struct{ ID string } }
+	if code := do("POST", "/users/"+ids[adminUser]+"/tokens", map[string]any{"name": "e2e-own", "days": 7}, &own); code != http.StatusOK {
+		t.Errorf("administrator issuing for themselves: %d", code)
+	} else if code := do("DELETE", "/users/"+ids[adminUser]+"/tokens/"+own.Info.ID, nil, nil); code != http.StatusNoContent {
+		t.Errorf("revoking their own token: %d", code)
 	}
 	plain := oauthflow.NewBrowser(seededUser)
 	if _, err := plain.Visit(ctx, base(t)+"/account"); err != nil {

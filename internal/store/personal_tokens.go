@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PersonalToken is a bearer token a user created for an MCP client. The token itself is
-// never stored, only its hash.
+// PersonalToken is a bearer token an administrator issued for a user's MCP client,
+// possibly their own. The token itself is never stored, only its hash.
 type PersonalToken struct {
 	ID         string     `db:"id"`
 	UserID     string     `db:"user_id"`

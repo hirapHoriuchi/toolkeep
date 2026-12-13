@@ -73,7 +73,7 @@ and cannot raise anyone's administrative rights, including their own. Only root 
 - change the members of, or delete, a group that carries such a policy;
 - add identity providers, enable them, or change their issuer, client or secret;
 - disable the root account;
-- issue a personal access token for a user who holds any `admin:` action.
+- issue a personal access token for another user who holds any `admin:` action.
 
 These checks run inside the same database transaction as the change.
 
@@ -81,6 +81,8 @@ These checks run inside the same database transaction as the change.
 themselves) and revokes them, for example one that may have leaked, without disabling
 the user. Issuing a token needs `admin:IssueTokens` as well: the issuer sees the token
 once and could act as that user with it, so it is kept apart from managing users.
+Administrators with `admin:IssueTokens` may issue tokens for themselves: such a token
+has their own access and opens only the MCP endpoint, not the admin console.
 
 ## Managing access as code
 
