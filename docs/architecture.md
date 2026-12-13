@@ -35,12 +35,11 @@ notifications between replicas, so it can be restarted at any time.
    a token takes effect on the next request.
 
 Clients that cannot do OAuth send a personal access token instead (`dbp_` followed by 256
-random bits), which an administrator issued for the user in the admin console. The
-user never signs in: the client is configured with the MCP URL and the token. The
-prefix routes it to its own
-table; like OAuth tokens it is stored only as a hash, checked on every request, bound to
-an active non-root user and always expires. Its last use is recorded at most every five
-minutes.
+random bits), which an administrator issued for the user (or for themselves) in the
+admin console. The client never signs in: it is configured with the MCP URL and the
+token. The prefix routes it to its own table; like OAuth tokens it is stored only as a
+hash, checked on every request, bound to an active non-root user and always expires.
+Its last use is recorded at most every five minutes.
 
 ## Serving tools
 

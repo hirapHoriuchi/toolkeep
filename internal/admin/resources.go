@@ -780,8 +780,12 @@ func (a *API) userTokens(w http.ResponseWriter, r *http.Request, _ caller) {
 }
 
 // issueUserToken issues a personal access token for a user and returns it once, for
-// the administrator to hand over with the MCP URL. Issuing one for someone with
-// administrative rights is reserved for root, as the issuer can act as that user.
+// the administrator to hand over with the MCP URL. Issuing one for another user with
+// administrative rights is reserved for root, as the issuer can act as that user and
+// would otherwise gain what that user may do. Administrators may issue tokens for
+// themselves: such a token acts with their own access and opens only the MCP endpoint,
+// not the admin console, so it adds nothing they could not already do. Resetting their
+// password or second factors revokes it, like any of their tokens.
 func (a *API) issueUserToken(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
 		Name string `json:"name"`
@@ -807,8 +811,8 @@ func (a *API) issueUserToken(w http.ResponseWriter, r *http.Request, c caller) {
 	case !target.Active():
 		writeError(w, http.StatusConflict, "the user is disabled")
 		return
-	case !c.user.IsRoot && a.hasAdminRights(target):
-		a.fail(w, errRootOnly("only root can issue tokens for users with administrative rights"))
+	case !c.user.IsRoot && target.ID != c.user.ID && a.hasAdminRights(target):
+		a.fail(w, errRootOnly("only root can issue tokens for other users with administrative rights"))
 		return
 	}
 	t, token, err := a.opts.Tokens.Issue(r.Context(), target.ID, in.Name, in.Days)
