@@ -26,7 +26,7 @@ const (
 
 // ConnectTool is the tool offered for a per-user server until its tools are known. Calling
 // it returns the link where the user connects their account.
-const ConnectTool = "drawbridge_connect"
+const ConnectTool = "toolkeep_connect"
 
 // Errors returned by CallTool, so callers can explain failures to users.
 var (

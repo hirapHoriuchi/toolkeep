@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
 )
 
 // Password links: lifetimes and limits.
@@ -66,13 +66,13 @@ func (s *Service) mailPasswordLink(ctx context.Context, u store.User, purpose st
 		return err
 	}
 	link := s.opts.PublicURL.String() + "/password/set?token=" + url.QueryEscape(token)
-	subject := "Drawbridge: reset your password"
-	body := fmt.Sprintf("Someone asked to reset the password of your Drawbridge account (%s) at %s.\n\n"+
+	subject := "Toolkeep: reset your password"
+	body := fmt.Sprintf("Someone asked to reset the password of your Toolkeep account (%s) at %s.\n\n"+
 		"Choose a new password here. The link works once and expires in 1 hour:\n%s\n\n"+
 		"If this was not you, ignore this e-mail; your password stays as it is.\n", u.Email, s.opts.PublicURL, link)
 	if purpose == store.PasswordInvite {
-		subject = "Drawbridge: you have been invited"
-		body = fmt.Sprintf("An administrator registered you (%s) on Drawbridge at %s.\n\n"+
+		subject = "Toolkeep: you have been invited"
+		body = fmt.Sprintf("An administrator registered you (%s) on Toolkeep at %s.\n\n"+
 			"Choose a password here. The link works once and expires in 72 hours:\n%s\n\n"+
 			"You will then register a second factor, such as an authenticator app.\n\n"+
 			"If you did not expect this, ignore this e-mail.\n", u.Email, s.opts.PublicURL, link)
@@ -204,8 +204,8 @@ func (s *Service) setSubmit(w http.ResponseWriter, r *http.Request) {
 	s.opts.Logger.Info("user chose a password", "user", l.User.ID, "purpose", l.Purpose)
 	s.record(r, l.User, "", "auth.password.set", l.Purpose, audit.OK, false)
 	if l.Purpose == store.PasswordReset {
-		s.notifyUser(l.User.Email, "Drawbridge: your password was changed",
-			fmt.Sprintf("The password of your Drawbridge account at %s was changed at %s.\n\nIf this was not you, tell an administrator at once.\n",
+		s.notifyUser(l.User.Email, "Toolkeep: your password was changed",
+			fmt.Sprintf("The password of your Toolkeep account at %s was changed at %s.\n\nIf this was not you, tell an administrator at once.\n",
 				s.opts.PublicURL, time.Now().UTC().Format(time.RFC1123)))
 	}
 

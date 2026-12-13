@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 // connectClient gives the user an MCP client grant and returns its access token hash.

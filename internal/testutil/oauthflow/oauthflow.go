@@ -52,7 +52,7 @@ func Handler(email string) (*auth.AuthorizationCodeHandler, error) {
 	return auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
 		DynamicClientRegistrationConfig: &auth.DynamicClientRegistrationConfig{
 			Metadata: &oauthex.ClientRegistrationMetadata{
-				ClientName:              "Drawbridge E2E",
+				ClientName:              "Toolkeep E2E",
 				RedirectURIs:            []string{RedirectURL},
 				TokenEndpointAuthMethod: "none",
 			},

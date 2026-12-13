@@ -13,15 +13,15 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
 )
 
 const (
-	connectCookie = "drawbridge_connect"
+	connectCookie = "toolkeep_connect"
 	connectTTL    = 10 * time.Minute
 	maxFieldBytes = 8 << 10
 )
@@ -70,14 +70,14 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, rw)
 	}
 	slices.SortFunc(rows, func(a, b row) int { return strings.Compare(a.Name, b.Name) })
-	desktop, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"drawbridge": map[string]any{
+	desktop, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"toolkeep": map[string]any{
 		"command": "npx", "args": []string{"-y", "mcp-remote", s.opts.MCPURL},
 	}}}, "", "  ")
 	s.opts.UI.Render(w, r, http.StatusOK, "connections", ui.Page{Title: "conn.title", Data: map[string]any{
 		"Email":   u.Email,
 		"Rows":    rows,
 		"MCPURL":  s.opts.MCPURL,
-		"Code":    "claude mcp add --transport http drawbridge " + s.opts.MCPURL,
+		"Code":    "claude mcp add --transport http toolkeep " + s.opts.MCPURL,
 		"Desktop": string(desktop),
 	}})
 }

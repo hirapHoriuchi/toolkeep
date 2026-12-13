@@ -10,9 +10,9 @@ import (
 
 // TestMigrateIsIdempotent needs a real database; it runs in the compose test service.
 func TestMigrateIsIdempotent(t *testing.T) {
-	url := os.Getenv("DRAWBRIDGE_TEST_DATABASE_URL")
+	url := os.Getenv("TOOLKEEP_TEST_DATABASE_URL")
 	if url == "" {
-		t.Skip("DRAWBRIDGE_TEST_DATABASE_URL not set")
+		t.Skip("TOOLKEEP_TEST_DATABASE_URL not set")
 	}
 	ctx := context.Background()
 	s, err := Open(ctx, url)

@@ -14,9 +14,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/skills"
-	"drawbridge/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/skills"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
 )
 
 const (

@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"testing"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/mcpproxy"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/testdb"
 )
 
 var ctx = context.Background()
@@ -177,7 +177,7 @@ func TestCanUseServer(t *testing.T) {
 		}
 	}
 	// The connect placeholder follows CanUseServer.
-	if !e.CanUseTool(ann, mcpproxy.Entry{Server: "wiki", Original: "drawbridge_connect"}) {
+	if !e.CanUseTool(ann, mcpproxy.Entry{Server: "wiki", Original: "toolkeep_connect"}) {
 		t.Error("a user with some wiki tools cannot see the connect placeholder")
 	}
 }

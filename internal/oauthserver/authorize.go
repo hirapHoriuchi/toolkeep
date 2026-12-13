@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"strings"
 
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
 )
 
 type oauthError struct {

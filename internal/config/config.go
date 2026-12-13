@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"drawbridge/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
 )
 
-const envPrefix = "DRAWBRIDGE_"
+const envPrefix = "TOOLKEEP_"
 
 // Defaults for optional settings.
 const (
@@ -23,7 +23,7 @@ const (
 	DefaultShutdownTimeout = 15 * time.Second
 	DefaultUpstreamRefresh = 5 * time.Minute
 	DefaultAuditRetention  = 365 // days
-	DefaultAuditDir        = "/var/lib/drawbridge/audit"
+	DefaultAuditDir        = "/var/lib/toolkeep/audit"
 	// DefaultPersonalTokenDays is the longest a personal access token may live.
 	DefaultPersonalTokenDays = 90
 	// maxPersonalTokenDays bounds the setting, so a typo cannot make tokens live forever.
@@ -32,31 +32,31 @@ const (
 
 // Config holds all runtime settings.
 type Config struct {
-	ListenAddr      string        // DRAWBRIDGE_LISTEN_ADDR
-	DatabaseURL     string        // DRAWBRIDGE_DATABASE_URL (required)
-	CacheURL        string        // DRAWBRIDGE_CACHE_URL (required, redis:// or rediss://)
-	ShutdownTimeout time.Duration // DRAWBRIDGE_SHUTDOWN_TIMEOUT
-	LogLevel        slog.Level    // DRAWBRIDGE_LOG_LEVEL (debug|info|warn|error)
-	UpstreamsFile   string        // DRAWBRIDGE_UPSTREAMS_FILE (optional JSON file of upstream servers)
-	SkillsDir       string        // DRAWBRIDGE_SKILLS_DIR (optional directory of Agent Skills)
-	UpstreamRefresh time.Duration // DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL
+	ListenAddr      string        // TOOLKEEP_LISTEN_ADDR
+	DatabaseURL     string        // TOOLKEEP_DATABASE_URL (required)
+	CacheURL        string        // TOOLKEEP_CACHE_URL (required, redis:// or rediss://)
+	ShutdownTimeout time.Duration // TOOLKEEP_SHUTDOWN_TIMEOUT
+	LogLevel        slog.Level    // TOOLKEEP_LOG_LEVEL (debug|info|warn|error)
+	UpstreamsFile   string        // TOOLKEEP_UPSTREAMS_FILE (optional JSON file of upstream servers)
+	SkillsDir       string        // TOOLKEEP_SKILLS_DIR (optional directory of Agent Skills)
+	UpstreamRefresh time.Duration // TOOLKEEP_UPSTREAM_REFRESH_INTERVAL
 	// PublicURL is how users and MCP clients reach the gateway, e.g. https://mcp.example.com.
-	// It is the OAuth issuer and the base of every redirect (DRAWBRIDGE_PUBLIC_URL, required).
+	// It is the OAuth issuer and the base of every redirect (TOOLKEEP_PUBLIC_URL, required).
 	PublicURL *url.URL
-	// EncryptionKey seals secrets stored in the database (DRAWBRIDGE_ENCRYPTION_KEY,
+	// EncryptionKey seals secrets stored in the database (TOOLKEEP_ENCRYPTION_KEY,
 	// required, 32 random bytes in base64).
 	EncryptionKey []byte
-	// SMTPURL sends e-mail, e.g. smtp://user:pass@mail.example.com:587 (DRAWBRIDGE_SMTP_URL).
+	// SMTPURL sends e-mail, e.g. smtp://user:pass@mail.example.com:587 (TOOLKEEP_SMTP_URL).
 	// smtps:// uses implicit TLS; smtp:// requires STARTTLS unless the host is local.
 	SMTPURL  *url.URL
-	SMTPFrom string // DRAWBRIDGE_SMTP_FROM, the sender address
+	SMTPFrom string // TOOLKEEP_SMTP_FROM, the sender address
 	// AuditRetention is how long audit events stay in the database before they are moved
-	// to compressed files in AuditDir (DRAWBRIDGE_AUDIT_RETENTION_DAYS, DRAWBRIDGE_AUDIT_DIR).
+	// to compressed files in AuditDir (TOOLKEEP_AUDIT_RETENTION_DAYS, TOOLKEEP_AUDIT_DIR).
 	AuditRetention time.Duration
 	AuditDir       string
 	// PersonalTokenMaxAge is the longest lifetime users may give a personal access token,
 	// for MCP clients that cannot sign in with OAuth; zero turns personal tokens off
-	// (DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS).
+	// (TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS).
 	PersonalTokenMaxAge time.Duration
 }
 
@@ -164,7 +164,7 @@ func load(getenv func(string) string) (Config, error) {
 }
 
 // HealthcheckAddr returns the address the local health probe should dial. It only needs
-// DRAWBRIDGE_LISTEN_ADDR, so the probe works without database credentials.
+// TOOLKEEP_LISTEN_ADDR, so the probe works without database credentials.
 func HealthcheckAddr() (string, error) {
 	return healthcheckAddr(strings.TrimSpace(os.Getenv(envPrefix + "LISTEN_ADDR")))
 }

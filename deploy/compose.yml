@@ -1,37 +1,37 @@
 # Production stack. Copy .env.example to .env, set the values, then:
 #   docker compose -f deploy/compose.yml up -d
-name: drawbridge
+name: toolkeep
 
 services:
-  drawbridge:
-    image: ${DRAWBRIDGE_IMAGE:-drawbridge}:${DRAWBRIDGE_VERSION:-edge}
+  toolkeep:
+    image: ${TOOLKEEP_IMAGE:-toolkeep}:${TOOLKEEP_VERSION:-edge}
     restart: unless-stopped
-    # Must exceed DRAWBRIDGE_SHUTDOWN_TIMEOUT so in-flight requests can finish before SIGKILL.
+    # Must exceed TOOLKEEP_SHUTDOWN_TIMEOUT so in-flight requests can finish before SIGKILL.
     stop_grace_period: 20s
     ports:
-      - "${DRAWBRIDGE_PORT:-8080}:8080"
+      - "${TOOLKEEP_PORT:-8080}:8080"
     environment:
       # The password is passed separately so characters like / or % need no URL escaping.
-      DRAWBRIDGE_DATABASE_URL: postgres://drawbridge@postgres:5432/drawbridge?sslmode=disable
+      TOOLKEEP_DATABASE_URL: postgres://toolkeep@postgres:5432/toolkeep?sslmode=disable
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
-      DRAWBRIDGE_CACHE_URL: redis://valkey:6379/0
-      DRAWBRIDGE_LOG_LEVEL: ${DRAWBRIDGE_LOG_LEVEL:-info}
-      DRAWBRIDGE_PUBLIC_URL: ${DRAWBRIDGE_PUBLIC_URL:?set DRAWBRIDGE_PUBLIC_URL in deploy/.env}
-      DRAWBRIDGE_ENCRYPTION_KEY: ${DRAWBRIDGE_ENCRYPTION_KEY:?set DRAWBRIDGE_ENCRYPTION_KEY in deploy/.env}
-      DRAWBRIDGE_SMTP_URL: ${DRAWBRIDGE_SMTP_URL:-}
-      DRAWBRIDGE_SMTP_FROM: ${DRAWBRIDGE_SMTP_FROM:-}
-      DRAWBRIDGE_UPSTREAMS_FILE: ${DRAWBRIDGE_UPSTREAMS_FILE:-}
+      TOOLKEEP_CACHE_URL: redis://valkey:6379/0
+      TOOLKEEP_LOG_LEVEL: ${TOOLKEEP_LOG_LEVEL:-info}
+      TOOLKEEP_PUBLIC_URL: ${TOOLKEEP_PUBLIC_URL:?set TOOLKEEP_PUBLIC_URL in deploy/.env}
+      TOOLKEEP_ENCRYPTION_KEY: ${TOOLKEEP_ENCRYPTION_KEY:?set TOOLKEEP_ENCRYPTION_KEY in deploy/.env}
+      TOOLKEEP_SMTP_URL: ${TOOLKEEP_SMTP_URL:-}
+      TOOLKEEP_SMTP_FROM: ${TOOLKEEP_SMTP_FROM:-}
+      TOOLKEEP_UPSTREAMS_FILE: ${TOOLKEEP_UPSTREAMS_FILE:-}
       # Agent Skills: mount a directory of skills (one folder with a SKILL.md each) here.
-      DRAWBRIDGE_SKILLS_DIR: ${DRAWBRIDGE_SKILLS_DIR:-}
+      TOOLKEEP_SKILLS_DIR: ${TOOLKEEP_SKILLS_DIR:-}
       # Audit events older than this move to compressed files in the audit volume.
-      DRAWBRIDGE_AUDIT_RETENTION_DAYS: ${DRAWBRIDGE_AUDIT_RETENTION_DAYS:-365}
+      TOOLKEEP_AUDIT_RETENTION_DAYS: ${TOOLKEEP_AUDIT_RETENTION_DAYS:-365}
       # Longest lifetime of personal access tokens (for clients without OAuth); 0 turns them off.
-      DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS: ${DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS:-90}
+      TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS: ${TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS:-90}
       # Outbound proxy for identity providers, client metadata and upstream MCP servers.
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       NO_PROXY: ${NO_PROXY:-}
     volumes:
-      - audit:/var/lib/drawbridge/audit
+      - audit:/var/lib/toolkeep/audit
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,14 +42,14 @@ services:
     image: postgres:18
     restart: unless-stopped
     environment:
-      POSTGRES_USER: drawbridge
-      POSTGRES_DB: drawbridge
+      POSTGRES_USER: toolkeep
+      POSTGRES_DB: toolkeep
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
     volumes:
       # PostgreSQL 18+ images keep data under /var/lib/postgresql/<major>/docker.
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U drawbridge -d drawbridge"]
+      test: ["CMD-SHELL", "pg_isready -U toolkeep -d toolkeep"]
       interval: 5s
       timeout: 5s
       retries: 10

@@ -4,19 +4,19 @@
 #   docker compose ... run --rm test | e2e | load
 # Every credential here is a dummy, and the test servers connect to nothing.
 services:
-  drawbridge:
-    image: drawbridge:dev
+  toolkeep:
+    image: toolkeep:dev
     build:
       context: ..
       args:
         VERSION: dev
     environment:
-      DRAWBRIDGE_UPSTREAMS_FILE: /etc/drawbridge/upstreams.json
-      DRAWBRIDGE_SKILLS_DIR: /etc/drawbridge/skills
+      TOOLKEEP_UPSTREAMS_FILE: /etc/toolkeep/upstreams.json
+      TOOLKEEP_SKILLS_DIR: /etc/toolkeep/skills
       FAKE_UPSTREAM_AUTH: Bearer ${FAKE_UPSTREAM_TOKEN}
     volumes:
-      - ./dev-upstreams.json:/etc/drawbridge/upstreams.json:ro
-      - ./dev-skills:/etc/drawbridge/skills:ro
+      - ./dev-upstreams.json:/etc/toolkeep/upstreams.json:ro
+      - ./dev-skills:/etc/toolkeep/skills:ro
     depends_on:
       fakeupstream:
         condition: service_healthy
@@ -26,7 +26,7 @@ services:
         condition: service_started
 
   fakeupstream:
-    image: drawbridge-fakeupstream:dev
+    image: toolkeep-fakeupstream:dev
     build:
       context: ..
       dockerfile: test/Dockerfile
@@ -37,7 +37,7 @@ services:
 
   # Trusts any e-mail typed into its sign-in form. Test use only.
   fakeoidc:
-    image: drawbridge-fakeoidc:dev
+    image: toolkeep-fakeoidc:dev
     build:
       context: ..
       dockerfile: test/Dockerfile
@@ -63,8 +63,8 @@ services:
       - gomod:/go/pkg/mod
       - gobuild:/root/.cache/go-build
     environment:
-      DRAWBRIDGE_TEST_DATABASE_URL: postgres://drawbridge@postgres:5432/drawbridge?sslmode=disable
-      DRAWBRIDGE_TEST_CACHE_URL: redis://valkey:6379/0
+      TOOLKEEP_TEST_DATABASE_URL: postgres://toolkeep@postgres:5432/toolkeep?sslmode=disable
+      TOOLKEEP_TEST_CACHE_URL: redis://valkey:6379/0
       PGPASSWORD: ${POSTGRES_PASSWORD}
     command: ["sh", "-c", "go vet ./... && go test -race ./..."]
     depends_on:
@@ -74,18 +74,18 @@ services:
         condition: service_healthy
 
   # End-to-end tests. They share the gateway's network namespace so the gateway is
-  # http://localhost:8080, matching DRAWBRIDGE_PUBLIC_URL (the OAuth issuer).
+  # http://localhost:8080, matching TOOLKEEP_PUBLIC_URL (the OAuth issuer).
   e2e:
     image: golang:1.27
     working_dir: /src
     profiles: ["e2e"]
-    network_mode: "service:drawbridge"
+    network_mode: "service:toolkeep"
     volumes: *gosrc
     environment:
-      DRAWBRIDGE_E2E_URL: http://localhost:8080/mcp
+      TOOLKEEP_E2E_URL: http://localhost:8080/mcp
     command: ["go", "test", "-count=1", "-v", "./test/e2e/"]
     depends_on:
-      drawbridge:
+      toolkeep:
         condition: service_healthy
 
   # Load test: many concurrent sessions through the gateway versus direct to the upstream.
@@ -93,7 +93,7 @@ services:
     image: golang:1.27
     working_dir: /src
     profiles: ["load"]
-    network_mode: "service:drawbridge"
+    network_mode: "service:toolkeep"
     volumes: *gosrc
     environment:
       FAKE_UPSTREAM_AUTH: Bearer ${FAKE_UPSTREAM_TOKEN}
@@ -107,7 +107,7 @@ services:
       - -calls=${LOAD_CALLS:-20}
       - -interval=${LOAD_INTERVAL:-0s}
     depends_on:
-      drawbridge:
+      toolkeep:
         condition: service_healthy
 
 volumes:

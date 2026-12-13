@@ -8,12 +8,12 @@ import (
 	"os/user"
 	"time"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 // cliAudit records a change made from the server shell. The actor is the operating
-// system account, since the shell has no Drawbridge sign-in. Failures are reported but
+// system account, since the shell has no Toolkeep sign-in. Failures are reported but
 // do not undo the change.
 func cliAudit(ctx context.Context, db *store.Store, action, target string, details map[string]any) {
 	actor := "cli"

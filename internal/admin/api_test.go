@@ -17,18 +17,18 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/admin"
-	"drawbridge/internal/audit"
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/servers"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
-	"drawbridge/internal/tokens"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/upstream"
-	"drawbridge/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/admin"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/mcpproxy"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/servers"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/testdb"
+	"github.com/hirapHoriuchi/toolkeep/internal/tokens"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 var ctx = context.Background()
@@ -139,7 +139,7 @@ func (e *env) do(session, method, path string, body any, out any) int {
 	}
 	req, _ := http.NewRequest(method, e.url+path, r)
 	if session != "" {
-		req.AddCookie(&http.Cookie{Name: "drawbridge_session", Value: session})
+		req.AddCookie(&http.Cookie{Name: "toolkeep_session", Value: session})
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)

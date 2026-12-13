@@ -16,7 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/testutil/oauthflow"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/oauthflow"
 )
 
 type authTransport struct {
@@ -80,7 +80,7 @@ func signIn(endpoint, email string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "drawbridge-load", Version: "test"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "toolkeep-load", Version: "test"}, nil)
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint, OAuthHandler: h}, nil)
 	if err != nil {
 		return "", err
@@ -111,7 +111,7 @@ func (r result) p(pct int) time.Duration {
 
 func run(label, endpoint, tool string, httpClient *http.Client, sessions, calls int) result {
 	ctx := context.Background()
-	client := mcp.NewClient(&mcp.Implementation{Name: "drawbridge-load", Version: "test"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "toolkeep-load", Version: "test"}, nil)
 
 	// Open every session first, so the calls below run with all sessions live at once.
 	css := make([]*mcp.ClientSession, sessions)

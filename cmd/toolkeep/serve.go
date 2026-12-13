@@ -7,25 +7,25 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/admin"
-	"drawbridge/internal/adminui"
-	"drawbridge/internal/audit"
-	"drawbridge/internal/cache"
-	"drawbridge/internal/config"
-	"drawbridge/internal/connections"
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/notify"
-	"drawbridge/internal/oauthserver"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/server"
-	"drawbridge/internal/servers"
-	"drawbridge/internal/skills"
-	"drawbridge/internal/store"
-	"drawbridge/internal/tokens"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/upstream"
-	"drawbridge/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/admin"
+	"github.com/hirapHoriuchi/toolkeep/internal/adminui"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/cache"
+	"github.com/hirapHoriuchi/toolkeep/internal/config"
+	"github.com/hirapHoriuchi/toolkeep/internal/connections"
+	"github.com/hirapHoriuchi/toolkeep/internal/mcpproxy"
+	"github.com/hirapHoriuchi/toolkeep/internal/notify"
+	"github.com/hirapHoriuchi/toolkeep/internal/oauthserver"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/server"
+	"github.com/hirapHoriuchi/toolkeep/internal/servers"
+	"github.com/hirapHoriuchi/toolkeep/internal/skills"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/tokens"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 // Background maintenance intervals.
@@ -107,7 +107,7 @@ func runServe(ctx context.Context) error {
 	mcpURL := cfg.PublicURL.String() + server.MCPPath
 	personal := tokens.New(tokens.Options{Store: db, MCPURL: mcpURL, MaxAge: cfg.PersonalTokenMaxAge, Logger: logger})
 	if !personal.Enabled() {
-		logger.Info("personal access tokens are turned off (DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS=0)")
+		logger.Info("personal access tokens are turned off (TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS=0)")
 	}
 	oauth := oauthserver.New(oauthserver.Options{
 		Store: db, UI: pages, Auth: web, PublicURL: cfg.PublicURL, MCPPath: server.MCPPath, Logger: logger,
@@ -120,7 +120,7 @@ func runServe(ctx context.Context) error {
 			return err
 		}
 	}
-	impl := &mcp.Implementation{Name: "drawbridge", Version: version}
+	impl := &mcp.Implementation{Name: "toolkeep", Version: version}
 	conns := connections.New(connections.Options{
 		Store: db, Box: box, Auth: web, UI: pages, PublicURL: cfg.PublicURL,
 		MCPURL: mcpURL, Logger: logger, HTTPClient: outbound,

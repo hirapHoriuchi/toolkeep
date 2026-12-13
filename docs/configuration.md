@@ -4,21 +4,21 @@
 
 | Variable | Default | Meaning |
 | - | - | - |
-| `DRAWBRIDGE_PUBLIC_URL` | (required) | How users and clients reach the gateway; the OAuth issuer and base of every redirect. |
-| `DRAWBRIDGE_ENCRYPTION_KEY` | (required) | 32 random bytes in base64. Encrypts secrets in the database. |
-| `DRAWBRIDGE_DATABASE_URL` | (required) | PostgreSQL URL. In Compose the password comes from `PGPASSWORD`. |
-| `DRAWBRIDGE_CACHE_URL` | (required) | Valkey/Redis URL (`redis://` or `rediss://`), for change notifications between replicas. |
-| `DRAWBRIDGE_SMTP_URL` | — | `smtps://` (implicit TLS) or `smtp://` (STARTTLS required unless the host is local). Add `?insecure=true` only for a local test mail catcher. |
-| `DRAWBRIDGE_SMTP_FROM` | — | Sender address; required with `SMTP_URL`. |
-| `DRAWBRIDGE_UPSTREAMS_FILE` | — | JSON file of read-only upstream servers (below). |
-| `DRAWBRIDGE_SKILLS_DIR` | — | Directory of Agent Skills (below). |
-| `DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL` | `5m` | How often tool lists are refetched. |
-| `DRAWBRIDGE_AUDIT_RETENTION_DAYS` | `365` | Days audit events stay in the database before they are archived. |
-| `DRAWBRIDGE_AUDIT_DIR` | `/var/lib/drawbridge/audit` | Where archives are written (a volume in Compose). |
-| `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS` | `90` | Longest lifetime of a personal access token, which administrators issue for clients that connect with a URL and a token instead of OAuth sign-in. `0` turns personal tokens off, including existing ones; lowering it also shortens existing tokens. At most 3650. |
-| `DRAWBRIDGE_LISTEN_ADDR` | `:8080` | Listen address. |
-| `DRAWBRIDGE_SHUTDOWN_TIMEOUT` | `15s` | Grace period for in-flight requests. |
-| `DRAWBRIDGE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
+| `TOOLKEEP_PUBLIC_URL` | (required) | How users and clients reach the gateway; the OAuth issuer and base of every redirect. |
+| `TOOLKEEP_ENCRYPTION_KEY` | (required) | 32 random bytes in base64. Encrypts secrets in the database. |
+| `TOOLKEEP_DATABASE_URL` | (required) | PostgreSQL URL. In Compose the password comes from `PGPASSWORD`. |
+| `TOOLKEEP_CACHE_URL` | (required) | Valkey/Redis URL (`redis://` or `rediss://`), for change notifications between replicas. |
+| `TOOLKEEP_SMTP_URL` | — | `smtps://` (implicit TLS) or `smtp://` (STARTTLS required unless the host is local). Add `?insecure=true` only for a local test mail catcher. |
+| `TOOLKEEP_SMTP_FROM` | — | Sender address; required with `SMTP_URL`. |
+| `TOOLKEEP_UPSTREAMS_FILE` | — | JSON file of read-only upstream servers (below). |
+| `TOOLKEEP_SKILLS_DIR` | — | Directory of Agent Skills (below). |
+| `TOOLKEEP_UPSTREAM_REFRESH_INTERVAL` | `5m` | How often tool lists are refetched. |
+| `TOOLKEEP_AUDIT_RETENTION_DAYS` | `365` | Days audit events stay in the database before they are archived. |
+| `TOOLKEEP_AUDIT_DIR` | `/var/lib/toolkeep/audit` | Where archives are written (a volume in Compose). |
+| `TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS` | `90` | Longest lifetime of a personal access token, which administrators issue for clients that connect with a URL and a token instead of OAuth sign-in. `0` turns personal tokens off, including existing ones; lowering it also shortens existing tokens. At most 3650. |
+| `TOOLKEEP_LISTEN_ADDR` | `:8080` | Listen address. |
+| `TOOLKEEP_SHUTDOWN_TIMEOUT` | `15s` | Grace period for in-flight requests. |
+| `TOOLKEEP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
 | `HTTPS_PROXY`, `NO_PROXY` | — | Outbound proxy for identity providers, client metadata and upstream servers. |
 
 ## Upstream servers file
@@ -40,7 +40,7 @@ the console; secrets in the file are given as names of environment variables.
     {
       "name": "ads",
       "url": "https://ads.example.com/mcp",
-      "auth": { "type": "oauth_client", "clientId": "drawbridge", "clientSecretEnv": "ADS_SECRET", "scopes": ["read"] }
+      "auth": { "type": "oauth_client", "clientId": "toolkeep", "clientSecretEnv": "ADS_SECRET", "scopes": ["read"] }
     },
     {
       "name": "notion",
@@ -76,12 +76,12 @@ Mount the file into the container, for example with a `compose.override.yml`:
 
 ```yaml
 services:
-  drawbridge:
+  toolkeep:
     environment:
-      DRAWBRIDGE_UPSTREAMS_FILE: /etc/drawbridge/upstreams.json
+      TOOLKEEP_UPSTREAMS_FILE: /etc/toolkeep/upstreams.json
       WIKI_TOKEN: ${WIKI_TOKEN}
     volumes:
-      - ./upstreams.json:/etc/drawbridge/upstreams.json:ro
+      - ./upstreams.json:/etc/toolkeep/upstreams.json:ro
 ```
 
 Editing a server's URL, sign-in type, authorization server or client ID in the console
@@ -90,7 +90,7 @@ sent to a new destination. Users connect again on their next call.
 
 ## Agent Skills
 
-Point `DRAWBRIDGE_SKILLS_DIR` at a directory with one folder per skill:
+Point `TOOLKEEP_SKILLS_DIR` at a directory with one folder per skill:
 
 ```
 skills/

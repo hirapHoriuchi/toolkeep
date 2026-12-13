@@ -14,8 +14,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 
-	"drawbridge/internal/store"
-	"drawbridge/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
 )
 
 // discoveryTTL bounds how long discovered authorization-server metadata is reused.
@@ -139,7 +139,7 @@ func (s *Service) register(ctx context.Context, cfg upstream.ServerConfig, issue
 		return fmt.Errorf("%s supports no dynamic client registration; configure auth.clientId", cfg.Name)
 	}
 	resp, err := oauthex.RegisterClient(ctx, c.meta.RegistrationEndpoint, &oauthex.ClientRegistrationMetadata{
-		ClientName:              "Drawbridge (" + s.opts.PublicURL.Host + ")",
+		ClientName:              "Toolkeep (" + s.opts.PublicURL.Host + ")",
 		RedirectURIs:            []string{s.callbackURL(cfg.Name)},
 		GrantTypes:              []string{"authorization_code", "refresh_token"},
 		ResponseTypes:           []string{"code"},

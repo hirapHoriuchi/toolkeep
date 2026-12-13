@@ -70,7 +70,7 @@ func fakeSMTP(t *testing.T, starttls bool) (string, <-chan string) {
 func TestSendPlainToLocalTestServer(t *testing.T) {
 	addr, out := fakeSMTP(t, false)
 	u, _ := url.Parse("smtp://" + addr + "?insecure=true")
-	m, err := NewSMTP(u, "drawbridge@example.com")
+	m, err := NewSMTP(u, "toolkeep@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestSendPlainToLocalTestServer(t *testing.T) {
 	}
 	select {
 	case msg := <-out:
-		for _, want := range []string{"From: drawbridge@example.com", "To: root@example.com", "Subject: =?utf-8?q?", "Your code is 123456\r\n"} {
+		for _, want := range []string{"From: toolkeep@example.com", "To: root@example.com", "Subject: =?utf-8?q?", "Your code is 123456\r\n"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("message lacks %q:\n%s", want, msg)
 			}
@@ -92,7 +92,7 @@ func TestSendPlainToLocalTestServer(t *testing.T) {
 func TestRefusesPlaintextWithoutOptIn(t *testing.T) {
 	addr, _ := fakeSMTP(t, false)
 	u, _ := url.Parse("smtp://" + addr)
-	m, _ := NewSMTP(u, "drawbridge@example.com")
+	m, _ := NewSMTP(u, "toolkeep@example.com")
 	err := m.Send(context.Background(), "root@example.com", "s", "b")
 	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
 		t.Errorf("err = %v, want refusal without STARTTLS", err)
@@ -101,7 +101,7 @@ func TestRefusesPlaintextWithoutOptIn(t *testing.T) {
 
 func TestRejectsHeaderInjection(t *testing.T) {
 	u, _ := url.Parse("smtp://127.0.0.1:1?insecure=true")
-	m, _ := NewSMTP(u, "drawbridge@example.com")
+	m, _ := NewSMTP(u, "toolkeep@example.com")
 	if err := m.Send(context.Background(), "a@example.com\r\nBcc: x@example.com", "s", "b"); err == nil {
 		t.Error("accepted recipient with CRLF")
 	}

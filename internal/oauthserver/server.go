@@ -16,11 +16,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 // Token lifetimes.
@@ -136,7 +136,7 @@ func (s *Server) resourceMetadata(w http.ResponseWriter, _ *http.Request) {
 		"authorization_servers":    []string{s.issuer},
 		"scopes_supported":         []string{Scope},
 		"bearer_methods_supported": []string{"header"},
-		"resource_name":            "Drawbridge",
+		"resource_name":            "Toolkeep",
 	})
 }
 

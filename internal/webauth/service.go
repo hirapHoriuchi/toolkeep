@@ -19,11 +19,11 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/notify"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/notify"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
 )
 
 // Session lifetimes and limits.
@@ -48,9 +48,9 @@ var (
 )
 
 const (
-	sessionCookie  = "drawbridge_session"
-	ssoCookie      = "drawbridge_sso"
-	webauthnCookie = "drawbridge_webauthn"
+	sessionCookie  = "toolkeep_session"
+	ssoCookie      = "toolkeep_sso"
+	webauthnCookie = "toolkeep_webauthn"
 )
 
 // Options configures the Service.
@@ -97,7 +97,7 @@ func New(opts Options) (*Service, error) {
 	host := opts.PublicURL.Hostname()
 	if _, err := netip.ParseAddr(host); err != nil && (opts.PublicURL.Scheme == "https" || host == "localhost") {
 		origin := opts.PublicURL.Scheme + "://" + opts.PublicURL.Host
-		if wa, err = webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Drawbridge", RPOrigins: []string{origin}}); err != nil {
+		if wa, err = webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Toolkeep", RPOrigins: []string{origin}}); err != nil {
 			return nil, fmt.Errorf("webauthn: %w", err)
 		}
 	} else {

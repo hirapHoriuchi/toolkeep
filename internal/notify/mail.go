@@ -25,7 +25,7 @@ type Mailer interface {
 }
 
 // ErrNotConfigured is returned when no SMTP server is set up.
-var ErrNotConfigured = errors.New("e-mail is not configured (set DRAWBRIDGE_SMTP_URL)")
+var ErrNotConfigured = errors.New("e-mail is not configured (set TOOLKEEP_SMTP_URL)")
 
 // Disabled is the Mailer used when SMTP is not configured.
 type Disabled struct{}

@@ -18,10 +18,10 @@ import (
 	"github.com/pquerna/otp/hotp"
 	"github.com/pquerna/otp/totp"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/ui"
 )
 
 // TOTP parameters: 30-second steps, one step of clock skew either way.
@@ -148,11 +148,11 @@ func (s *Service) deleteFactor(w http.ResponseWriter, r *http.Request) {
 		s.opts.Logger.Warn("second factor removed", "user", cur.User.ID, "factor", r.PathValue("id"))
 		s.record(r, cur.User, "", "auth.factor.remove", r.PathValue("id"), audit.OK, cur.User.IsRoot)
 		if cur.User.IsRoot {
-			s.notifyUser(cur.User.Email, "Drawbridge: a root second factor was removed",
+			s.notifyUser(cur.User.Email, "Toolkeep: a root second factor was removed",
 				"A second factor was removed from the root account. If this was not you, reset root from the server shell.\n")
 		} else {
-			s.notifyUser(cur.User.Email, "Drawbridge: a second factor was removed",
-				"A second factor was removed from your Drawbridge account. If this was not you, tell an administrator at once.\n")
+			s.notifyUser(cur.User.Email, "Toolkeep: a second factor was removed",
+				"A second factor was removed from your Toolkeep account. If this was not you, tell an administrator at once.\n")
 		}
 		http.Redirect(w, r, "/account", http.StatusSeeOther)
 	}
@@ -220,7 +220,7 @@ func (s *Service) enrollTOTPPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Drawbridge (" + s.opts.PublicURL.Host + ")", AccountName: cur.User.Email})
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Toolkeep (" + s.opts.PublicURL.Host + ")", AccountName: cur.User.Email})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -229,8 +229,8 @@ func (s *Service) enrollTOTPPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) renderTOTP(w http.ResponseWriter, r *http.Request, status int, errKey string, u store.User, secretB32, label string) {
-	key, err := otp.NewKeyFromURL("otpauth://totp/" + url.PathEscape("Drawbridge:"+u.Email) +
-		"?secret=" + secretB32 + "&issuer=Drawbridge&period=30&digits=6&algorithm=SHA1")
+	key, err := otp.NewKeyFromURL("otpauth://totp/" + url.PathEscape("Toolkeep:"+u.Email) +
+		"?secret=" + secretB32 + "&issuer=Toolkeep&period=30&digits=6&algorithm=SHA1")
 	if err != nil {
 		s.fail(w, r, err)
 		return

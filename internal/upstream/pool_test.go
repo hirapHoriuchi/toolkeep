@@ -13,12 +13,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/testutil/fakeupstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/testutil/fakeupstream"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-var impl = &mcp.Implementation{Name: "drawbridge-test", Version: "test"}
+var impl = &mcp.Implementation{Name: "toolkeep-test", Version: "test"}
 
 func startFake(t *testing.T, token string) string {
 	t.Helper()

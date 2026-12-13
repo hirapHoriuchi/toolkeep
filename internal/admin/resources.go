@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/servers"
-	"drawbridge/internal/store"
-	"drawbridge/internal/tokens"
-	"drawbridge/internal/upstream"
-	"drawbridge/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/mcpproxy"
+	"github.com/hirapHoriuchi/toolkeep/internal/servers"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/tokens"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 // --- directory ---
@@ -527,7 +527,7 @@ func (a *API) setAttachment(w http.ResponseWriter, r *http.Request, c caller) {
 	c.event.Target = in.PolicyID
 	c.event.Details = map[string]any{"principalType": in.PrincipalType, "principalId": in.PrincipalID, "attached": in.Attached}
 	// Attaching or detaching a policy about administration changes who administers
-	// Drawbridge (a detached Deny widens rights too); only root may do that.
+	// Toolkeep (a detached Deny widens rights too); only root may do that.
 	err := a.opts.Store.SetAttachment(r.Context(), store.Attachment{PolicyID: in.PolicyID, PrincipalType: in.PrincipalType, PrincipalID: in.PrincipalID}, in.Attached,
 		rootOnly(c, policyNotAdmin(in.PolicyID, rootOnlyMessage))...)
 	if err != nil {

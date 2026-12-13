@@ -1,10 +1,10 @@
 # Architecture
 
-Drawbridge is a single Go binary. PostgreSQL holds all state; Valkey only carries change
+Toolkeep is a single Go binary. PostgreSQL holds all state; Valkey only carries change
 notifications between replicas, so it can be restarted at any time.
 
 ```
-            ┌───────────────────────────── drawbridge ─────────────────────────────┐
+            ┌────────────────────────────── toolkeep ──────────────────────────────┐
  browser ──▶│ webauth      setup, password + second factor, SSO (OIDC), invites    │
             │ oauthserver  OAuth 2.1 authorization server for MCP clients          │
  MCP     ──▶│ mcpproxy     /mcp: one MCP server per user, holding only their tools │──▶ upstream
@@ -34,7 +34,7 @@ notifications between replicas, so it can be restarted at any time.
 5. Every MCP request is verified against the database, so disabling a user or revoking
    a token takes effect on the next request.
 
-Clients that cannot do OAuth send a personal access token instead (`dbp_` followed by 256
+Clients that cannot do OAuth send a personal access token instead (`tkp_` followed by 256
 random bits), which an administrator issued for the user (or for themselves) in the
 admin console. The client never signs in: it is configured with the MCP URL and the
 token. The prefix routes it to its own table; like OAuth tokens it is stored only as a

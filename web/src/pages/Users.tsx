@@ -288,16 +288,16 @@ function IssuedTokenView({ issued, user, onDone }: { issued: IssuedToken; user: 
   const [copiedAny, setCopiedAny] = useState(false);
   const header = "Authorization: Bearer " + issued.token;
   const expires = new Date(issued.info.expiresAt).toLocaleString();
-  const command = `claude mcp add --transport http drawbridge ${issued.mcpUrl} --header "${header}"`;
+  const command = `claude mcp add --transport http toolkeep ${issued.mcpUrl} --header "${header}"`;
   const desktop = JSON.stringify(
     {
       mcpServers: {
-        drawbridge: {
+        toolkeep: {
           command: "npx",
           // Claude Desktop on Windows does not quote arguments, so the value with its
           // space travels in an environment variable that mcp-remote expands.
-          args: ["-y", "mcp-remote", issued.mcpUrl, "--header", "Authorization:${DRAWBRIDGE_AUTH}"],
-          env: { DRAWBRIDGE_AUTH: "Bearer " + issued.token },
+          args: ["-y", "mcp-remote", issued.mcpUrl, "--header", "Authorization:${TOOLKEEP_AUTH}"],
+          env: { TOOLKEEP_AUTH: "Bearer " + issued.token },
         },
       },
     },

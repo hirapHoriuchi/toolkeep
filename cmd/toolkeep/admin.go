@@ -9,17 +9,17 @@ import (
 	"os"
 	"text/tabwriter"
 
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 const usersUsage = `usage:
-  drawbridge users add <email> [display name]
-  drawbridge users list
-  drawbridge users disable <email>
-  drawbridge users enable <email>
-  drawbridge users unlink <email>   forget the user's single sign-on accounts, e.g. after
+  toolkeep users add <email> [display name]
+  toolkeep users list
+  toolkeep users disable <email>
+  toolkeep users enable <email>
+  toolkeep users unlink <email>   forget the user's single sign-on accounts, e.g. after
                                     their account was recreated at the identity provider`
 
 func runUsers(ctx context.Context, args []string) error {
@@ -101,11 +101,11 @@ func runUsers(ctx context.Context, args []string) error {
 }
 
 const providersUsage = `usage:
-  drawbridge providers add -kind google|microsoft|oidc -name NAME -client-id ID -client-secret-env VAR
+  toolkeep providers add -kind google|microsoft|oidc -name NAME -client-id ID -client-secret-env VAR
                            [-tenant TENANT_ID]   (microsoft)
                            [-issuer URL]         (oidc)
-  drawbridge providers list
-  drawbridge providers delete <id>
+  toolkeep providers list
+  toolkeep providers delete <id>
 
 The client secret is read from the named environment variable so it never appears in
 shell history or process listings.`
@@ -182,8 +182,8 @@ func runProviders(ctx context.Context, args []string) error {
 }
 
 const rootUsage = `usage:
-  drawbridge root create -email ADDRESS -password-env VAR
-  drawbridge root reset -password-env VAR [-remove-factors]
+  toolkeep root create -email ADDRESS -password-env VAR
+  toolkeep root reset -password-env VAR [-remove-factors]
 
 create makes the root account without the setup page, for automated installs. Use a
 shared mailbox such as a mailing list.

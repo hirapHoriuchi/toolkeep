@@ -11,15 +11,15 @@ import (
 	"strings"
 	"time"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/audit"
-	"drawbridge/internal/cache"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/servers"
-	"drawbridge/internal/skills"
-	"drawbridge/internal/store"
-	"drawbridge/internal/upstream"
-	"drawbridge/internal/webauth"
+	"github.com/hirapHoriuchi/toolkeep/internal/access"
+	"github.com/hirapHoriuchi/toolkeep/internal/audit"
+	"github.com/hirapHoriuchi/toolkeep/internal/cache"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/servers"
+	"github.com/hirapHoriuchi/toolkeep/internal/skills"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/upstream"
+	"github.com/hirapHoriuchi/toolkeep/internal/webauth"
 )
 
 // maxBody bounds request bodies.

@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
+	"github.com/hirapHoriuchi/toolkeep/internal/secret"
+	"github.com/hirapHoriuchi/toolkeep/internal/store"
 )
 
 const (

@@ -2,7 +2,7 @@
 deploy/.env
 
 # Build output
-/drawbridge
+/toolkeep
 /bin/
 /dist/
 

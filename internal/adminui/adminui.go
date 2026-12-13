@@ -16,7 +16,7 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
-const notBuilt = `<!doctype html><title>Drawbridge admin</title><p>The admin UI has not been built.
+const notBuilt = `<!doctype html><title>Toolkeep admin</title><p>The admin UI has not been built.
 Build the container image, or run <code>npm run build</code> in <code>web/</code>.</p>`
 
 // Handler serves the application under /admin/. Paths that are not files get index.html,

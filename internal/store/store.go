@@ -12,7 +12,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 
-	"drawbridge/migrations"
+	"github.com/hirapHoriuchi/toolkeep/migrations"
 )
 
 // Store wraps the PostgreSQL connection pool.

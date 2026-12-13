@@ -209,7 +209,7 @@ func (p *Pool) UserTools(identity string) map[string][]*mcp.Tool {
 func connectPlaceholder(server string) []*mcp.Tool {
 	return []*mcp.Tool{{
 		Name:        ConnectTool,
-		Description: "Connect your " + server + " account to Drawbridge. Call this to get the sign-in link; the server's tools appear once connected.",
+		Description: "Connect your " + server + " account to Toolkeep. Call this to get the sign-in link; the server's tools appear once connected.",
 		InputSchema: map[string]any{"type": "object"},
 	}}
 }
