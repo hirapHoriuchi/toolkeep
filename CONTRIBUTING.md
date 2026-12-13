@@ -24,6 +24,9 @@ binary at build time.
 - Never commit real credentials, personal data or internal host names. Tests and
   development files use dummy values (`example.com`, `*.test`, `dummy-*`).
 - Database changes go in a new numbered migration under `migrations/`.
+- After changing dependencies (`go.mod` or `web/package-lock.json`), run
+  `sh deploy/third-party-notices.sh` and commit `THIRD_PARTY_NOTICES`; CI checks that it
+  is current. The script refuses copyleft licenses, which need discussion first.
 - Security-sensitive changes (sign-in, tokens, policies, credentials) deserve a note in
   the pull request on what was considered.
 

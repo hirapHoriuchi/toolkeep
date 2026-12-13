@@ -94,4 +94,6 @@ outside the stack.
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE). The licenses of the third-party code compiled and bundled into
+the binary and image are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES), which the image
+also carries under `/usr/share/doc/toolkeep/`.

@@ -53,6 +53,8 @@ gives each test its own migrated database.
 - Never commit real credentials, personal data or internal host names. Use
   `example.com`, `*.test` and `dummy-*` values.
 - Schema changes go in a new numbered migration; never edit an applied one.
+- After changing `go.mod` or `web/package-lock.json`, run `sh deploy/third-party-notices.sh`
+  and commit `THIRD_PARTY_NOTICES`; it refuses copyleft licenses.
 - Every user-visible string in `internal/ui/messages.go` and `web/src/i18n.ts` exists in
   both English and Japanese.
 - Tokens and secrets: store only `secret.Hash` of random tokens, seal credentials with
