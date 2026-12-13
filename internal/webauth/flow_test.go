@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/webauth"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/testutil/testdb"
+	"toolkeep/internal/ui"
+	"toolkeep/internal/webauth"
 )
 
 const (
@@ -157,7 +157,7 @@ func (s *site) get(path string) (int, string, string) {
 func (s *site) sessionCookie() string {
 	u, _ := url.Parse(s.url)
 	for _, c := range s.client.Jar.Cookies(u) {
-		if c.Name == "drawbridge_session" {
+		if c.Name == "toolkeep_session" {
 			return c.Value
 		}
 	}

@@ -7,25 +7,25 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/admin"
-	"drawbridge/internal/adminui"
-	"drawbridge/internal/audit"
-	"drawbridge/internal/cache"
-	"drawbridge/internal/config"
-	"drawbridge/internal/connections"
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/notify"
-	"drawbridge/internal/oauthserver"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/server"
-	"drawbridge/internal/servers"
-	"drawbridge/internal/skills"
-	"drawbridge/internal/store"
-	"drawbridge/internal/tokens"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/upstream"
-	"drawbridge/internal/webauth"
+	"toolkeep/internal/access"
+	"toolkeep/internal/admin"
+	"toolkeep/internal/adminui"
+	"toolkeep/internal/audit"
+	"toolkeep/internal/cache"
+	"toolkeep/internal/config"
+	"toolkeep/internal/connections"
+	"toolkeep/internal/mcpproxy"
+	"toolkeep/internal/notify"
+	"toolkeep/internal/oauthserver"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/server"
+	"toolkeep/internal/servers"
+	"toolkeep/internal/skills"
+	"toolkeep/internal/store"
+	"toolkeep/internal/tokens"
+	"toolkeep/internal/ui"
+	"toolkeep/internal/upstream"
+	"toolkeep/internal/webauth"
 )
 
 // Background maintenance intervals.
@@ -107,7 +107,7 @@ func runServe(ctx context.Context) error {
 	mcpURL := cfg.PublicURL.String() + server.MCPPath
 	personal := tokens.New(tokens.Options{Store: db, MCPURL: mcpURL, MaxAge: cfg.PersonalTokenMaxAge, Logger: logger})
 	if !personal.Enabled() {
-		logger.Info("personal access tokens are turned off (DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS=0)")
+		logger.Info("personal access tokens are turned off (TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS=0)")
 	}
 	oauth := oauthserver.New(oauthserver.Options{
 		Store: db, UI: pages, Auth: web, PublicURL: cfg.PublicURL, MCPPath: server.MCPPath, Logger: logger,
@@ -120,7 +120,7 @@ func runServe(ctx context.Context) error {
 			return err
 		}
 	}
-	impl := &mcp.Implementation{Name: "drawbridge", Version: version}
+	impl := &mcp.Implementation{Name: "toolkeep", Version: version}
 	conns := connections.New(connections.Options{
 		Store: db, Box: box, Auth: web, UI: pages, PublicURL: cfg.PublicURL,
 		MCPURL: mcpURL, Logger: logger, HTTPClient: outbound,

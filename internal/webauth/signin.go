@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
+	"toolkeep/internal/audit"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/ui"
 )
 
 // dummyHash is verified when the e-mail is unknown or has no password, so a wrong address
 // takes as long as a wrong password and does not reveal who has an account.
-var dummyHash, _ = secret.HashPassword("drawbridge-timing-equaliser")
+var dummyHash, _ = secret.HashPassword("toolkeep-timing-equaliser")
 
 func (s *Service) loginPage(w http.ResponseWriter, r *http.Request) {
 	if exists, err := s.opts.Store.RootExists(r.Context()); err != nil {
@@ -143,7 +143,7 @@ func (s *Service) passwordSignedIn(r *http.Request, u store.User) {
 	}
 	s.opts.Logger.Warn("root signed in", "remote", r.RemoteAddr)
 	s.record(r, u, "", "auth.signin", "root", audit.OK, true)
-	s.notifyUser(u.Email, "Drawbridge: root signed in",
+	s.notifyUser(u.Email, "Toolkeep: root signed in",
 		fmt.Sprintf("The root account signed in to %s at %s from %s.\n\nIf this was not you, reset the root password from the server shell and review the audit log.\n",
 			s.opts.PublicURL, time.Now().UTC().Format(time.RFC1123), r.RemoteAddr))
 }
@@ -258,8 +258,8 @@ func (s *Service) sendCode(r *http.Request, u store.User) error {
 	if err := s.opts.Store.SetEmailOTP(r.Context(), u.ID, secretHash(u.ID, code), emailCodeTTL); err != nil {
 		return err
 	}
-	return s.opts.Mailer.Send(r.Context(), u.Email, "Drawbridge sign-in code: "+code,
-		fmt.Sprintf("Your Drawbridge code is %s. It expires in 10 minutes.\n\nIf you did not try to sign in, someone may know your password.\n", code))
+	return s.opts.Mailer.Send(r.Context(), u.Email, "Toolkeep sign-in code: "+code,
+		fmt.Sprintf("Your Toolkeep code is %s. It expires in 10 minutes.\n\nIf you did not try to sign in, someone may know your password.\n", code))
 }
 
 func sixDigits() string {

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/testutil/testdb"
 )
 
 var ctx = context.Background()

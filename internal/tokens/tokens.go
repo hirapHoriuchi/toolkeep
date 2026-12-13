@@ -19,14 +19,14 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
-	"drawbridge/internal/oauthserver"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
+	"toolkeep/internal/oauthserver"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
 )
 
 // Prefix starts every personal access token. It tells them apart from OAuth access
 // tokens without a database lookup, and lets secret scanners recognise leaked ones.
-const Prefix = "dbp_"
+const Prefix = "tkp_"
 
 const (
 	// maxPerUser bounds how many tokens one user may hold.

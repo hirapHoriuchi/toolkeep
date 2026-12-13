@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/testutil/testdb"
 )
 
 func oauthFixture(t *testing.T) (*store.Store, store.User, store.OAuthClient) {

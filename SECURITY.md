@@ -14,18 +14,18 @@ Security fixes are made for the latest release.
 
 ## Scope
 
-Drawbridge is an authorization boundary: issues that let a user see or call tools,
+Toolkeep is an authorization boundary: issues that let a user see or call tools,
 skills or upstream credentials they were not granted, raise their administrative
 rights, bypass sign-in, or read secrets are in scope. Denial of service through
 legitimate heavy use is generally not.
 
 ## Deployment notes
 
-- Serve the gateway over HTTPS and keep `DRAWBRIDGE_ENCRYPTION_KEY` secret and backed up.
+- Serve the gateway over HTTPS and keep `TOOLKEEP_ENCRYPTION_KEY` secret and backed up.
 - Give root a shared mailbox and a second factor; use it only to recover.
 - Prefer per-user upstream credentials over shared ones where the upstream supports it.
 - Personal access tokens are long-lived bearer secrets. Keep
-  `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS` short, or set it to `0` if every client you use
+  `TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS` short, or set it to `0` if every client you use
   supports OAuth sign-in. Whoever issues a token sees it once and could act as its user,
   so grant `admin:IssueTokens` sparingly (administrators may issue tokens for
   themselves, but only root may issue them for other users with administrative

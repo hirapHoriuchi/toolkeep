@@ -17,18 +17,18 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/admin"
-	"drawbridge/internal/audit"
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/servers"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
-	"drawbridge/internal/tokens"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/upstream"
-	"drawbridge/internal/webauth"
+	"toolkeep/internal/access"
+	"toolkeep/internal/admin"
+	"toolkeep/internal/audit"
+	"toolkeep/internal/mcpproxy"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/servers"
+	"toolkeep/internal/store"
+	"toolkeep/internal/testutil/testdb"
+	"toolkeep/internal/tokens"
+	"toolkeep/internal/ui"
+	"toolkeep/internal/upstream"
+	"toolkeep/internal/webauth"
 )
 
 var ctx = context.Background()
@@ -139,7 +139,7 @@ func (e *env) do(session, method, path string, body any, out any) int {
 	}
 	req, _ := http.NewRequest(method, e.url+path, r)
 	if session != "" {
-		req.AddCookie(&http.Cookie{Name: "drawbridge_session", Value: session})
+		req.AddCookie(&http.Cookie{Name: "toolkeep_session", Value: session})
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)

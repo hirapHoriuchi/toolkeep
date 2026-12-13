@@ -14,11 +14,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"drawbridge/internal/store"
+	"toolkeep/internal/store"
 )
 
 // EnvURL names the variable holding an admin connection URL to the test server.
-const EnvURL = "DRAWBRIDGE_TEST_DATABASE_URL"
+const EnvURL = "TOOLKEEP_TEST_DATABASE_URL"
 
 // New creates a database, migrates it and returns an open store. The test is skipped
 // when EnvURL is unset; the database is dropped when the test ends.

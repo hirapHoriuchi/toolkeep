@@ -1,7 +1,7 @@
 // English and Japanese text for the admin UI. The language follows the browser.
 
 const en = {
-  title: "Drawbridge admin",
+  title: "Toolkeep admin",
   signedIn: "Signed in as",
   account: "Account",
   nav_servers: "Servers",
@@ -61,7 +61,7 @@ const en = {
   secretsWillClear:
     "You changed the URL or the sign-in settings. Saving deletes the stored client secret and secret headers, and every user's account or key for this server, so that they are not sent to the new destination. Enter the secrets again above.",
   fileServerHelp:
-    "This server is defined in the file named by DRAWBRIDGE_UPSTREAMS_FILE, so it cannot be changed here. Edit the file and restart Drawbridge; or, to manage it in this console, remove it from the file and add it here.",
+    "This server is defined in the file named by TOOLKEEP_UPSTREAMS_FILE, so it cannot be changed here. Edit the file and restart Toolkeep; or, to manage it in this console, remove it from the file and add it here.",
   // tools
   whoCanUse: "Who can use it",
   matches: "matches",
@@ -125,7 +125,7 @@ const en = {
   tokens: "Tokens",
   tokensOf: "Personal access tokens",
   tokensHelp: "A token lets this user connect an MCP client with just the gateway's URL and the token, without signing in. It can use exactly the tools the user can. Revoke one that may have leaked; disabling the user, or resetting their password or second factors, stops all of them.",
-  tokensOff: "Personal access tokens are turned off (DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS=0).",
+  tokensOff: "Personal access tokens are turned off (TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS=0).",
   tokenExpires: "expires",
   tokenLastUsed: "last used",
   tokenNeverUsed: "never used",
@@ -142,7 +142,7 @@ const en = {
   tokenTabOther: "Other clients",
   tokenCopyHandoff: "Copy instructions for the user",
   tokenHandoff:
-    "Here is how to connect to Drawbridge, our MCP gateway.\n\nURL: {url}\nToken: {token}\nExpires: {expires}\n\nClaude Code: run\n{command}\n\nOther MCP clients: add the URL as a remote (HTTP) MCP server and send this header:\n{header}\n\nKeep the token secret, like a password.",
+    "Here is how to connect to Toolkeep, our MCP gateway.\n\nURL: {url}\nToken: {token}\nExpires: {expires}\n\nClaude Code: run\n{command}\n\nOther MCP clients: add the URL as a remote (HTTP) MCP server and send this header:\n{header}\n\nKeep the token secret, like a password.",
   tokenCloseTitle: "Close without copying the token?",
   tokenCloseBody: "It is not shown again. If you close now, revoke it and issue a new one.",
   tokenCloseConfirm: "Close",
@@ -183,7 +183,7 @@ const en = {
 type Key = keyof typeof en;
 
 const ja: Partial<Record<Key, string>> = {
-  title: "Drawbridge 管理コンソール",
+  title: "Toolkeep 管理コンソール",
   signedIn: "サインイン中:",
   account: "アカウント",
   nav_servers: "サーバー",
@@ -242,7 +242,7 @@ const ja: Partial<Record<Key, string>> = {
   secretsWillClear:
     "URL または認証の設定を変更しました。保存すると、新しい送信先に送られないよう、保存済みのクライアントシークレットと秘密のヘッダー、利用者がこのサーバーに接続したアカウントやキーがすべて削除されます。秘密情報は上で入力し直してください。",
   fileServerHelp:
-    "このサーバーは DRAWBRIDGE_UPSTREAMS_FILE のファイルで定義されているため、ここでは変更できません。ファイルを編集して Drawbridge を再起動してください。管理画面で管理したい場合は、ファイルから削除してから、ここで追加し直してください。",
+    "このサーバーは TOOLKEEP_UPSTREAMS_FILE のファイルで定義されているため、ここでは変更できません。ファイルを編集して Toolkeep を再起動してください。管理画面で管理したい場合は、ファイルから削除してから、ここで追加し直してください。",
   whoCanUse: "誰が使えるか",
   matches: "件",
   items: "項目（1 行に 1 つ: サーバー/tool、* 使用可）",
@@ -300,7 +300,7 @@ const ja: Partial<Record<Key, string>> = {
   tokens: "トークン",
   tokensOf: "個人アクセストークン",
   tokensHelp: "トークンがあれば、このユーザーはサインインせずに、ゲートウェイの URL とトークンだけで MCP クライアントを接続できます。使えるツールはユーザー本人と同じです。漏れた可能性があるものは無効にしてください。ユーザーを無効にしたり、パスワードや 2 段階認証をリセットしたりすると、すべてのトークンが使えなくなります。",
-  tokensOff: "個人アクセストークンは無効に設定されています（DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS=0）。",
+  tokensOff: "個人アクセストークンは無効に設定されています（TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS=0）。",
   tokenExpires: "失効",
   tokenLastUsed: "最終使用",
   tokenNeverUsed: "未使用",
@@ -317,7 +317,7 @@ const ja: Partial<Record<Key, string>> = {
   tokenTabOther: "その他",
   tokenCopyHandoff: "ユーザーに渡す案内文をコピー",
   tokenHandoff:
-    "MCP ゲートウェイ Drawbridge への接続情報です。\n\nURL: {url}\nトークン: {token}\n有効期限: {expires}\n\nClaude Code の場合は、次のコマンドを実行してください:\n{command}\n\nその他の MCP クライアントでは、URL をリモート（HTTP）の MCP サーバーとして追加し、次のヘッダーを付けてください:\n{header}\n\nトークンはパスワードと同じように扱い、他の人に教えないでください。",
+    "MCP ゲートウェイ Toolkeep への接続情報です。\n\nURL: {url}\nトークン: {token}\n有効期限: {expires}\n\nClaude Code の場合は、次のコマンドを実行してください:\n{command}\n\nその他の MCP クライアントでは、URL をリモート（HTTP）の MCP サーバーとして追加し、次のヘッダーを付けてください:\n{header}\n\nトークンはパスワードと同じように扱い、他の人に教えないでください。",
   tokenCloseTitle: "トークンをコピーせずに閉じますか？",
   tokenCloseBody: "このトークンは二度と表示されません。閉じた場合は、このトークンを無効にして発行し直してください。",
   tokenCloseConfirm: "閉じる",

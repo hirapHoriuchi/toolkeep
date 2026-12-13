@@ -1,4 +1,4 @@
-// Command drawbridge is an MCP gateway with IAM-style access control.
+// Command toolkeep is an MCP gateway with IAM-style access control.
 package main
 
 import (
@@ -11,17 +11,17 @@ import (
 	"syscall"
 	"time"
 
-	"drawbridge/internal/config"
-	"drawbridge/internal/store"
+	"toolkeep/internal/config"
+	"toolkeep/internal/store"
 )
 
-const usage = `usage: drawbridge <command> [arguments]
+const usage = `usage: toolkeep <command> [arguments]
 
 commands:
   serve        apply pending migrations, then start the gateway
   migrate      apply pending migrations and exit
   root         create the root account without the setup page
-  users        manage users (run "drawbridge users" for details)
+  users        manage users (run "toolkeep users" for details)
   providers    manage single sign-on identity providers
   access       apply, export and check access rules (groups, tool sets, policies)
   healthcheck  exit 0 if the local gateway answers /healthz (for container health checks)
@@ -62,7 +62,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "drawbridge:", err)
+		fmt.Fprintln(os.Stderr, "toolkeep:", err)
 		os.Exit(1)
 	}
 }

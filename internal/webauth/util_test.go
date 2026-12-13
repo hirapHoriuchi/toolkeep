@@ -7,7 +7,7 @@ import (
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/hotp"
 
-	"drawbridge/internal/store"
+	"toolkeep/internal/store"
 )
 
 func TestSafeNext(t *testing.T) {

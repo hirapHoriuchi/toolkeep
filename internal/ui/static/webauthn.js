@@ -1,4 +1,4 @@
-// WebAuthn (security key / passkey) registration and sign-in for Drawbridge pages.
+// WebAuthn (security key / passkey) registration and sign-in for Toolkeep pages.
 // The server sends options with binary fields as base64url; the browser API needs
 // ArrayBuffers, and the server expects the response back as base64url JSON.
 (function () {

@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
+	"toolkeep/internal/audit"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/testutil/testdb"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
+	"toolkeep/internal/store"
+	"toolkeep/internal/testutil/testdb"
 )
 
 // A credential obtained before a server moved cannot be saved afterwards, and the

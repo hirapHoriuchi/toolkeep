@@ -9,9 +9,9 @@ import (
 )
 
 func TestOpenAndCheck(t *testing.T) {
-	url := os.Getenv("DRAWBRIDGE_TEST_CACHE_URL")
+	url := os.Getenv("TOOLKEEP_TEST_CACHE_URL")
 	if url == "" {
-		t.Skip("DRAWBRIDGE_TEST_CACHE_URL not set")
+		t.Skip("TOOLKEEP_TEST_CACHE_URL not set")
 	}
 	ctx := context.Background()
 	c, err := Open(ctx, url)
@@ -57,9 +57,9 @@ func TestCheckHonoursDeadline(t *testing.T) {
 }
 
 func TestPublishSubscribe(t *testing.T) {
-	url := os.Getenv("DRAWBRIDGE_TEST_CACHE_URL")
+	url := os.Getenv("TOOLKEEP_TEST_CACHE_URL")
 	if url == "" {
-		t.Skip("DRAWBRIDGE_TEST_CACHE_URL not set")
+		t.Skip("TOOLKEEP_TEST_CACHE_URL not set")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -68,7 +68,7 @@ func TestPublishSubscribe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	channel := "drawbridge:test:" + time.Now().Format(time.RFC3339Nano)
+	channel := "toolkeep:test:" + time.Now().Format(time.RFC3339Nano)
 	notify := c.Subscribe(ctx, channel)
 	// The subscription is established asynchronously; publish until it is seen.
 	deadline := time.After(5 * time.Second)

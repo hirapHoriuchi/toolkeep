@@ -4,7 +4,7 @@ This guide takes a new installation from nothing to users calling tools.
 
 ## 1. Run the stack
 
-Drawbridge runs as three containers: the gateway, PostgreSQL 18 and Valkey 9.
+Toolkeep runs as three containers: the gateway, PostgreSQL 18 and Valkey 9.
 
 ```sh
 cp deploy/.env.example deploy/.env
@@ -14,10 +14,10 @@ Set at least:
 
 | Variable | Value |
 | - | - |
-| `DRAWBRIDGE_PUBLIC_URL` | How users reach the gateway, e.g. `https://mcp.example.com`. It is also the OAuth issuer. |
-| `DRAWBRIDGE_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up** (see [Operations](operations.md)). |
+| `TOOLKEEP_PUBLIC_URL` | How users reach the gateway, e.g. `https://mcp.example.com`. It is also the OAuth issuer. |
+| `TOOLKEEP_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up** (see [Operations](operations.md)). |
 | `POSTGRES_PASSWORD` | A long random value. |
-| `DRAWBRIDGE_SMTP_URL`, `DRAWBRIDGE_SMTP_FROM` | Mail for e-mail codes, password invitations and resets, security notices and change digests. |
+| `TOOLKEEP_SMTP_URL`, `TOOLKEEP_SMTP_FROM` | Mail for e-mail codes, password invitations and resets, security notices and change digests. |
 
 ```sh
 docker compose -f deploy/compose.yml up -d
@@ -33,14 +33,14 @@ everything in the admin console, and **cannot use MCP**. Give it a shared mailbo
 a mailing list, so it does not depend on one person.
 
 ```sh
-docker compose -f deploy/compose.yml logs drawbridge | grep "setup required"
+docker compose -f deploy/compose.yml logs toolkeep | grep "setup required"
 ```
 
 Open `/setup`, enter the token from the log, and choose the e-mail address and password.
 You are then asked to register a second factor: an e-mail code, an authenticator app
 (TOTP) or a security key (FIDO2). You can add or change factors later on `/account`.
 
-For automated installs, `drawbridge root create -email ADDRESS -password-env VAR` does
+For automated installs, `toolkeep root create -email ADDRESS -password-env VAR` does
 the same from the shell.
 
 ## 3. Add single sign-on
@@ -57,15 +57,15 @@ with the provider. Only root can add providers or change whom they trust.
 
 ## 4. Invite users
 
-Drawbridge is invite-only: a person can sign in only if their e-mail address was added.
+Toolkeep is invite-only: a person can sign in only if their e-mail address was added.
 Add users in **Users**, or from the shell:
 
 ```sh
-docker compose -f deploy/compose.yml exec drawbridge /drawbridge users add ann@example.com "Ann"
+docker compose -f deploy/compose.yml exec toolkeep /toolkeep users add ann@example.com "Ann"
 ```
 
 On first sign-in the provider account is bound to the user for good (by the provider's
-immutable subject, not the e-mail). `drawbridge users unlink` resets that, e.g. after the
+immutable subject, not the e-mail). `toolkeep users unlink` resets that, e.g. after the
 account was recreated at the provider.
 
 Without an identity provider, tick **E-mail an invitation to sign in with a password**
@@ -106,16 +106,16 @@ Each user opens `https://<gateway>/connections`, which shows their personal setu
 
 ```sh
 # Claude Code
-claude mcp add --transport http drawbridge https://<gateway>/mcp
+claude mcp add --transport http toolkeep https://<gateway>/mcp
 ```
 
 ```json
 // Claude Desktop (through mcp-remote)
-{ "mcpServers": { "drawbridge": { "command": "npx", "args": ["-y", "mcp-remote", "https://<gateway>/mcp"] } } }
+{ "mcpServers": { "toolkeep": { "command": "npx", "args": ["-y", "mcp-remote", "https://<gateway>/mcp"] } } }
 ```
 
 The client opens the browser once for single sign-on and consent. For per-user servers,
-the first tool the user sees is `<server>__drawbridge_connect`; calling it returns the
+the first tool the user sees is `<server>__toolkeep_connect`; calling it returns the
 link to connect their account. `/connections` also lists their connections and lets
 them disconnect.
 
@@ -130,23 +130,23 @@ configures their client:
 
 ```sh
 # Claude Code
-claude mcp add --transport http drawbridge https://<gateway>/mcp \
-  --header "Authorization: Bearer dbp_..."
+claude mcp add --transport http toolkeep https://<gateway>/mcp \
+  --header "Authorization: Bearer tkp_..."
 ```
 
 ```json
 // Claude Desktop (through mcp-remote). On Windows, Claude Desktop does not quote
 // arguments, so the value with its space is passed in an environment variable.
-{ "mcpServers": { "drawbridge": {
+{ "mcpServers": { "toolkeep": {
     "command": "npx",
-    "args": ["-y", "mcp-remote", "https://<gateway>/mcp", "--header", "Authorization:${DRAWBRIDGE_AUTH}"],
-    "env": { "DRAWBRIDGE_AUTH": "Bearer dbp_..." } } } }
+    "args": ["-y", "mcp-remote", "https://<gateway>/mcp", "--header", "Authorization:${TOOLKEEP_AUTH}"],
+    "env": { "TOOLKEEP_AUTH": "Bearer tkp_..." } } } }
 ```
 
-Any other client sends `Authorization: Bearer dbp_...` to `https://<gateway>/mcp`.
+Any other client sends `Authorization: Bearer tkp_...` to `https://<gateway>/mcp`.
 
 A token acts as its user, with exactly the user's access; tool calls are audited under
-the user. It works until it expires (at most `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS`, 90 by
+the user. It works until it expires (at most `TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS`, 90 by
 default), an administrator revokes it (**Users** → **Tokens**), the user is disabled, or
 the user's password or second factors are reset.
 Issuing needs `admin:IssueTokens` (part of `AdministratorAccess`). Administrators may
@@ -155,4 +155,4 @@ administrative rights, and root itself cannot have one. A user
 who connects only with a token never visits `/connections`, so servers where each user
 connects their own account are not available to them. Prefer OAuth sign-in wherever
 the client supports it: a token is a long-lived secret that has to be stored somewhere.
-Set `DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS=0` to turn personal tokens off.
+Set `TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS=0` to turn personal tokens off.

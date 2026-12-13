@@ -17,7 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/testutil/oauthflow"
+	"toolkeep/internal/testutil/oauthflow"
 )
 
 // Users registered by deploy/dev-seed.sh: seededUser may use every fake tool,
@@ -31,9 +31,9 @@ const (
 
 func gatewayURL(t *testing.T) string {
 	t.Helper()
-	url := os.Getenv("DRAWBRIDGE_E2E_URL")
+	url := os.Getenv("TOOLKEEP_E2E_URL")
 	if url == "" {
-		t.Skip("DRAWBRIDGE_E2E_URL not set")
+		t.Skip("TOOLKEEP_E2E_URL not set")
 	}
 	return url
 }
@@ -50,7 +50,7 @@ func connectAs(t *testing.T, email string) (*mcp.ClientSession, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "drawbridge-e2e", Version: "test"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "toolkeep-e2e", Version: "test"}, nil)
 	cs, err := client.Connect(ctx, transport, nil)
 	if err == nil {
 		t.Cleanup(func() { cs.Close() })
@@ -235,7 +235,7 @@ func whoami(t *testing.T, cs *mcp.ClientSession, server string) (string, bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := server + "__drawbridge_connect"
+	name := server + "__toolkeep_connect"
 	for _, tool := range res.Tools {
 		if tool.Name == server+"__whoami" {
 			name = tool.Name
@@ -295,8 +295,8 @@ func TestPerUserOAuthConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The user's tools give way to the connect placeholder again.
-	waitForTool(t, cs, "fakeauth__drawbridge_connect")
-	if out, isErr := call(t, cs, "fakeauth__drawbridge_connect", nil); !isErr || !connectLink.MatchString(out) {
+	waitForTool(t, cs, "fakeauth__toolkeep_connect")
+	if out, isErr := call(t, cs, "fakeauth__toolkeep_connect", nil); !isErr || !connectLink.MatchString(out) {
 		t.Errorf("after disconnecting: %q (isError=%v)", out, isErr)
 	}
 
@@ -394,10 +394,10 @@ func TestPerUserToolListsStayPrivate(t *testing.T) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 	}
-	if slices.Contains(names, "fakekey__whoami") || !slices.Contains(names, "fakekey__drawbridge_connect") {
+	if slices.Contains(names, "fakekey__whoami") || !slices.Contains(names, "fakekey__toolkeep_connect") {
 		t.Errorf("another user sees %v; want only the connect placeholder for fakekey", names)
 	}
-	if out, isErr := call(t, theirs, "fakekey__drawbridge_connect", nil); !isErr || !connectLink.MatchString(out) {
+	if out, isErr := call(t, theirs, "fakekey__toolkeep_connect", nil); !isErr || !connectLink.MatchString(out) {
 		t.Errorf("placeholder for the other user: %q", out)
 	}
 }
@@ -494,7 +494,7 @@ func connectWithToken(t *testing.T, token string) (*mcp.ClientSession, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	transport := &mcp.StreamableClientTransport{Endpoint: gatewayURL(t), HTTPClient: &http.Client{Transport: bearer(token)}}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "drawbridge-e2e-token", Version: "test"}, nil).Connect(ctx, transport, nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "toolkeep-e2e-token", Version: "test"}, nil).Connect(ctx, transport, nil)
 	if err == nil {
 		t.Cleanup(func() { cs.Close() })
 	}
@@ -532,7 +532,7 @@ func TestPersonalAccessToken(t *testing.T) {
 		Info   struct{ ID string }
 	}
 	if code := do("POST", "/users/"+ids[limitedUser]+"/tokens", map[string]any{"name": "e2e", "days": 7}, &issued); code != http.StatusOK ||
-		!strings.HasPrefix(issued.Token, "dbp_") || !strings.HasSuffix(issued.MCPURL, "/mcp") {
+		!strings.HasPrefix(issued.Token, "tkp_") || !strings.HasSuffix(issued.MCPURL, "/mcp") {
 		t.Fatalf("issue: %d %+v", code, issued)
 	}
 	revoke := func() int { return do("DELETE", "/users/"+ids[limitedUser]+"/tokens/"+issued.Info.ID, nil, nil) }

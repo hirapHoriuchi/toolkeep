@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drawbridge/internal/upstream"
+	"toolkeep/internal/upstream"
 )
 
 type fakeCaller struct {
@@ -42,7 +42,7 @@ const userHeader = "X-Test-User"
 func startGateway(t *testing.T, caller Caller, authz Authorizer, tools map[string][]*mcp.Tool) (*Gateway, string) {
 	t.Helper()
 	g := New(Options{
-		Implementation: &mcp.Implementation{Name: "drawbridge-test", Version: "test"},
+		Implementation: &mcp.Implementation{Name: "toolkeep-test", Version: "test"},
 		Caller:         caller,
 		Authorizer:     authz,
 		Identity:       func(r *http.Request) string { return r.Header.Get(userHeader) },

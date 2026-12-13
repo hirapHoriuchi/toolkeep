@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"drawbridge/internal/store"
-	"drawbridge/internal/webauth"
+	"toolkeep/internal/store"
+	"toolkeep/internal/webauth"
 )
 
 const (

@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"drawbridge/internal/oauthserver"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/webauth"
+	"toolkeep/internal/oauthserver"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/testutil/testdb"
+	"toolkeep/internal/ui"
+	"toolkeep/internal/webauth"
 )
 
 const redirect = "http://127.0.0.1:5000/cb"
@@ -79,7 +79,7 @@ func (e *env) signIn(email string, root bool) store.User {
 		e.t.Fatal(err)
 	}
 	base, _ := url.Parse(e.url)
-	e.client.Jar.SetCookies(base, []*http.Cookie{{Name: "drawbridge_session", Value: token, Path: "/"}})
+	e.client.Jar.SetCookies(base, []*http.Cookie{{Name: "toolkeep_session", Value: token, Path: "/"}})
 	return u
 }
 

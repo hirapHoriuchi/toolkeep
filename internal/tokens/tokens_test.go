@@ -15,20 +15,20 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
-	"drawbridge/internal/oauthserver"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/testutil/testdb"
-	"drawbridge/internal/tokens"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/webauth"
+	"toolkeep/internal/oauthserver"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/testutil/testdb"
+	"toolkeep/internal/tokens"
+	"toolkeep/internal/ui"
+	"toolkeep/internal/webauth"
 )
 
 var ctx = context.Background()
 
 const day = 24 * time.Hour
 
-var tokenPattern = regexp.MustCompile(`^dbp_[A-Za-z0-9_-]{43}$`)
+var tokenPattern = regexp.MustCompile(`^tkp_[A-Za-z0-9_-]{43}$`)
 
 type env struct {
 	t     *testing.T

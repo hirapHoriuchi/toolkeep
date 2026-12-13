@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/upstream"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/upstream"
 )
 
 // ChangeChannel announces server changes to every replica.
-const ChangeChannel = "drawbridge:servers"
+const ChangeChannel = "toolkeep:servers"
 
 const pollInterval = 30 * time.Second
 

@@ -12,15 +12,15 @@ import (
 	"os"
 	"strings"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/cache"
-	"drawbridge/internal/store"
+	"toolkeep/internal/access"
+	"toolkeep/internal/cache"
+	"toolkeep/internal/store"
 )
 
 const accessUsage = `usage:
-  drawbridge access apply -f FILE [-prune]   make the rules match FILE (- for stdin)
-  drawbridge access export                   print the current rules as an apply file
-  drawbridge access check EMAIL SERVER/TOOL  explain whether a user may call a tool
+  toolkeep access apply -f FILE [-prune]   make the rules match FILE (- for stdin)
+  toolkeep access export                   print the current rules as an apply file
+  toolkeep access check EMAIL SERVER/TOOL  explain whether a user may call a tool
 
 An apply file looks like:
 

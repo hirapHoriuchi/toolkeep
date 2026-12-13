@@ -11,9 +11,9 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
+	"toolkeep/internal/audit"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
 )
 
 // IssuerFor returns the OIDC issuer for a provider preset. For Microsoft, tenant is the

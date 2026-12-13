@@ -12,10 +12,10 @@ const dummyKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 // required holds the settings without defaults.
 var required = map[string]string{
-	"DRAWBRIDGE_DATABASE_URL":   "postgres://x",
-	"DRAWBRIDGE_CACHE_URL":      "redis://y",
-	"DRAWBRIDGE_PUBLIC_URL":     "https://gw.example.com/",
-	"DRAWBRIDGE_ENCRYPTION_KEY": dummyKey,
+	"TOOLKEEP_DATABASE_URL":   "postgres://x",
+	"TOOLKEEP_CACHE_URL":      "redis://y",
+	"TOOLKEEP_PUBLIC_URL":     "https://gw.example.com/",
+	"TOOLKEEP_ENCRYPTION_KEY": dummyKey,
 }
 
 func envFrom(m map[string]string) func(string) string {
@@ -42,14 +42,14 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadOverrides(t *testing.T) {
 	cfg, err := load(envFrom(map[string]string{
-		"DRAWBRIDGE_DATABASE_URL":              "postgres://x",
-		"DRAWBRIDGE_CACHE_URL":                 "redis://y",
-		"DRAWBRIDGE_LISTEN_ADDR":               ":9090",
-		"DRAWBRIDGE_SHUTDOWN_TIMEOUT":          "30s",
-		"DRAWBRIDGE_LOG_LEVEL":                 "debug",
-		"DRAWBRIDGE_UPSTREAMS_FILE":            "/etc/drawbridge/upstreams.json",
-		"DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL": "1m",
-		"DRAWBRIDGE_AUDIT_RETENTION_DAYS":      "30",
+		"TOOLKEEP_DATABASE_URL":              "postgres://x",
+		"TOOLKEEP_CACHE_URL":                 "redis://y",
+		"TOOLKEEP_LISTEN_ADDR":               ":9090",
+		"TOOLKEEP_SHUTDOWN_TIMEOUT":          "30s",
+		"TOOLKEEP_LOG_LEVEL":                 "debug",
+		"TOOLKEEP_UPSTREAMS_FILE":            "/etc/toolkeep/upstreams.json",
+		"TOOLKEEP_UPSTREAM_REFRESH_INTERVAL": "1m",
+		"TOOLKEEP_AUDIT_RETENTION_DAYS":      "30",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestLoadOverrides(t *testing.T) {
 	if cfg.ListenAddr != ":9090" || cfg.ShutdownTimeout != 30*time.Second || cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("overrides not applied: %+v", cfg)
 	}
-	if cfg.UpstreamsFile != "/etc/drawbridge/upstreams.json" || cfg.UpstreamRefresh != time.Minute {
+	if cfg.UpstreamsFile != "/etc/toolkeep/upstreams.json" || cfg.UpstreamRefresh != time.Minute {
 		t.Errorf("upstream settings not applied: %+v", cfg)
 	}
 }
@@ -88,14 +88,14 @@ func TestHealthcheckAddr(t *testing.T) {
 
 func TestLoadReportsAllErrors(t *testing.T) {
 	_, err := load(envFrom(map[string]string{
-		"DRAWBRIDGE_DATABASE_URL":              "",
-		"DRAWBRIDGE_CACHE_URL":                 "",
-		"DRAWBRIDGE_PUBLIC_URL":                "mcp.example.com",
-		"DRAWBRIDGE_ENCRYPTION_KEY":            "short",
-		"DRAWBRIDGE_SMTP_URL":                  "http://mail.example.com",
-		"DRAWBRIDGE_SHUTDOWN_TIMEOUT":          "-1s",
-		"DRAWBRIDGE_LOG_LEVEL":                 "loud",
-		"DRAWBRIDGE_UPSTREAM_REFRESH_INTERVAL": "often",
+		"TOOLKEEP_DATABASE_URL":              "",
+		"TOOLKEEP_CACHE_URL":                 "",
+		"TOOLKEEP_PUBLIC_URL":                "mcp.example.com",
+		"TOOLKEEP_ENCRYPTION_KEY":            "short",
+		"TOOLKEEP_SMTP_URL":                  "http://mail.example.com",
+		"TOOLKEEP_SHUTDOWN_TIMEOUT":          "-1s",
+		"TOOLKEEP_LOG_LEVEL":                 "loud",
+		"TOOLKEEP_UPSTREAM_REFRESH_INTERVAL": "often",
 	}))
 	if err == nil {
 		t.Fatal("expected error")
@@ -109,13 +109,13 @@ func TestLoadReportsAllErrors(t *testing.T) {
 
 func TestLoadSMTP(t *testing.T) {
 	cfg, err := load(envFrom(map[string]string{
-		"DRAWBRIDGE_SMTP_URL":  "smtps://user:dummy@mail.example.com:465",
-		"DRAWBRIDGE_SMTP_FROM": "drawbridge@example.com",
+		"TOOLKEEP_SMTP_URL":  "smtps://user:dummy@mail.example.com:465",
+		"TOOLKEEP_SMTP_FROM": "toolkeep@example.com",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.SMTPURL.Hostname() != "mail.example.com" || cfg.SMTPFrom != "drawbridge@example.com" {
+	if cfg.SMTPURL.Hostname() != "mail.example.com" || cfg.SMTPFrom != "toolkeep@example.com" {
 		t.Errorf("smtp settings %+v", cfg)
 	}
 }
@@ -126,13 +126,13 @@ func TestLoadPersonalTokenMaxDays(t *testing.T) {
 		t.Errorf("default = %v, %v", cfg.PersonalTokenMaxAge, err)
 	}
 	for v, want := range map[string]time.Duration{"0": 0, "7": 7 * 24 * time.Hour, "3650": 3650 * 24 * time.Hour} {
-		cfg, err := load(envFrom(map[string]string{"DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS": v}))
+		cfg, err := load(envFrom(map[string]string{"TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS": v}))
 		if err != nil || cfg.PersonalTokenMaxAge != want {
 			t.Errorf("%s: %v, %v; want %v", v, cfg.PersonalTokenMaxAge, err, want)
 		}
 	}
 	for _, v := range []string{"-1", "3651", "ninety", "1.5"} {
-		if _, err := load(envFrom(map[string]string{"DRAWBRIDGE_PERSONAL_TOKEN_MAX_DAYS": v})); err == nil || !strings.Contains(err.Error(), "PERSONAL_TOKEN_MAX_DAYS") {
+		if _, err := load(envFrom(map[string]string{"TOOLKEEP_PERSONAL_TOKEN_MAX_DAYS": v})); err == nil || !strings.Contains(err.Error(), "PERSONAL_TOKEN_MAX_DAYS") {
 			t.Errorf("%s: err = %v", v, err)
 		}
 	}

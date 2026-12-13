@@ -8,13 +8,13 @@ import (
 	"sync"
 	"time"
 
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/store"
-	"drawbridge/internal/upstream"
+	"toolkeep/internal/mcpproxy"
+	"toolkeep/internal/store"
+	"toolkeep/internal/upstream"
 )
 
 // ChangeChannel is the pub/sub channel that announces access changes to every replica.
-const ChangeChannel = "drawbridge:access"
+const ChangeChannel = "toolkeep:access"
 
 // pollInterval is the fallback for noticing changes made by other replicas when a
 // change notification is missed.

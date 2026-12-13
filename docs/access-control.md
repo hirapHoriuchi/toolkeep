@@ -1,6 +1,6 @@
 # Access control
 
-Drawbridge decides every tool call, skill and administrative action with IAM-style
+Toolkeep decides every tool call, skill and administrative action with IAM-style
 policies. Everything is denied by default; an `Allow` grants; a matching `Deny` always
 wins.
 
@@ -89,9 +89,9 @@ has their own access and opens only the MCP endpoint, not the admin console.
 The same rules can be applied from a file, which suits review in Git:
 
 ```sh
-drawbridge access export > access.json        # current rules
-drawbridge access apply -f access.json -prune  # make the rules match the file
-drawbridge access check ann@example.com wiki/search   # explain a decision
+toolkeep access export > access.json        # current rules
+toolkeep access apply -f access.json -prune  # make the rules match the file
+toolkeep access check ann@example.com wiki/search   # explain a decision
 ```
 
 ```json

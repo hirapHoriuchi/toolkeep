@@ -7,10 +7,10 @@ import (
 	"net/mail"
 	"strings"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
+	"toolkeep/internal/audit"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/ui"
 )
 
 // EnsureSetupToken prints a fresh one-time setup token to the log while no root user

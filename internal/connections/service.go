@@ -18,12 +18,12 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 
-	"drawbridge/internal/audit"
-	"drawbridge/internal/secret"
-	"drawbridge/internal/store"
-	"drawbridge/internal/ui"
-	"drawbridge/internal/upstream"
-	"drawbridge/internal/webauth"
+	"toolkeep/internal/audit"
+	"toolkeep/internal/secret"
+	"toolkeep/internal/store"
+	"toolkeep/internal/ui"
+	"toolkeep/internal/upstream"
+	"toolkeep/internal/webauth"
 )
 
 // refreshMargin renews a token this long before it expires.

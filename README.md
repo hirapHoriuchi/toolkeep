@@ -1,4 +1,4 @@
-# Drawbridge
+# Toolkeep
 
 An MCP gateway with IAM-style access control. People add **one URL** to their MCP
 client, sign in **once** with your company's single sign-on (or a password and a second
@@ -9,7 +9,7 @@ else: upstream servers, groups, tool sets and policies.
 Claude Code / Claude Desktop / any MCP client
         │  one URL, one OAuth sign-in (your SSO, or password + second factor)
         ▼
-   ┌──────────────────────────── Drawbridge ────────────────────────────┐
+   ┌───────────────────────────── Toolkeep ─────────────────────────────┐
    │ OAuth 2.1 server · per-user tool lists · policies · audit log      │
    └──────┬───────────────────────┬────────────────────────┬────────────┘
           ▼                       ▼                        ▼
@@ -48,10 +48,10 @@ You need Docker with Compose. Images are published for `linux/amd64` and `linux/
 
 ```sh
 cp deploy/.env.example deploy/.env
-# set DRAWBRIDGE_PUBLIC_URL, DRAWBRIDGE_ENCRYPTION_KEY (openssl rand -base64 32),
+# set TOOLKEEP_PUBLIC_URL, TOOLKEEP_ENCRYPTION_KEY (openssl rand -base64 32),
 # POSTGRES_PASSWORD and the SMTP settings
 docker compose -f deploy/compose.yml up -d
-docker compose -f deploy/compose.yml logs drawbridge | grep "setup required"
+docker compose -f deploy/compose.yml logs toolkeep | grep "setup required"
 ```
 
 Open `https://<your gateway>/setup`, enter the one-time token from the log, and create
@@ -61,7 +61,7 @@ sign-on, users, upstream servers and access rules.
 Users connect with:
 
 ```sh
-claude mcp add --transport http drawbridge https://<your gateway>/mcp
+claude mcp add --transport http toolkeep https://<your gateway>/mcp
 ```
 
 Claude Desktop connects through [mcp-remote](https://www.npmjs.com/package/mcp-remote);

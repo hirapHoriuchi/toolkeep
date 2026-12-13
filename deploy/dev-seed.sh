@@ -9,14 +9,14 @@ set -a
 set +a
 DC="docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env"
 
-$DC exec -T -e DEV_ROOT_PASSWORD drawbridge /drawbridge root create -email root@example.com -password-env DEV_ROOT_PASSWORD 2>/dev/null \
+$DC exec -T -e DEV_ROOT_PASSWORD toolkeep /toolkeep root create -email root@example.com -password-env DEV_ROOT_PASSWORD 2>/dev/null \
   || echo "root already exists"
 for u in user@example.com other@example.com limited@example.com admin@example.com; do
-  $DC exec -T drawbridge /drawbridge users add "$u" 2>/dev/null || echo "$u already exists"
+  $DC exec -T toolkeep /toolkeep users add "$u" 2>/dev/null || echo "$u already exists"
 done
-if ! $DC exec -T drawbridge /drawbridge providers list | grep -q "Test IdP"; then
-  $DC exec -T -e FAKE_OIDC_CLIENT_SECRET drawbridge /drawbridge providers add \
+if ! $DC exec -T toolkeep /toolkeep providers list | grep -q "Test IdP"; then
+  $DC exec -T -e FAKE_OIDC_CLIENT_SECRET toolkeep /toolkeep providers add \
     -kind oidc -name "Test IdP" -issuer http://fakeoidc:9100 -allow-http-issuer \
     -client-id "$FAKE_OIDC_CLIENT_ID" -client-secret-env FAKE_OIDC_CLIENT_SECRET
 fi
-$DC exec -T drawbridge /drawbridge access apply -f - -prune < deploy/dev-access.json
+$DC exec -T toolkeep /toolkeep access apply -f - -prune < deploy/dev-access.json

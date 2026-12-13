@@ -1,4 +1,4 @@
-# Drawbridge
+# Toolkeep
 
 An MCP gateway with IAM-style access control, written in Go. Users add one URL to their
 MCP client and sign in once with SSO; the gateway serves each of them only the tools and
@@ -10,7 +10,7 @@ frame budgets, object pools) does not apply here.
 
 ## Layout
 
-- `cmd/drawbridge/`: the single binary. `serve.go` wires every package together.
+- `cmd/toolkeep/`: the single binary. `serve.go` wires every package together.
 - `internal/`
   - `oauthserver`: OAuth 2.1 authorization server for MCP clients; verifies bearer tokens for `/mcp`
   - `mcpproxy`: `/mcp`, one MCP server per identity holding exactly the tools it may use
@@ -42,7 +42,7 @@ $DC down -v
 For a single package, run Go in the test service:
 `$DC run --rm test go test -race ./internal/store/`. Run `gofmt -l .` there before
 committing. Tests that need a database or cache skip themselves when
-`DRAWBRIDGE_TEST_DATABASE_URL` / `DRAWBRIDGE_TEST_CACHE_URL` are unset; `testdb.New`
+`TOOLKEEP_TEST_DATABASE_URL` / `TOOLKEEP_TEST_CACHE_URL` are unset; `testdb.New`
 gives each test its own migrated database.
 
 ## Conventions
@@ -60,7 +60,7 @@ gives each test its own migrated database.
   time.
 - Security-relevant actions (sign-in, grants, connections, admin changes) are recorded
   with `audit.Recorder`; never record tool arguments or secrets.
-- Server-side configuration comes from `DRAWBRIDGE_*` environment variables
+- Server-side configuration comes from `TOOLKEEP_*` environment variables
   (`internal/config`); document new ones in `docs/configuration.md` and
   `deploy/.env.example`.
 - Security-sensitive pull requests (sign-in, tokens, policies, credentials) say in the

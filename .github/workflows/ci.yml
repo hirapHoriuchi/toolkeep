@@ -42,7 +42,7 @@ jobs:
       - uses: docker/metadata-action@v5
         id: meta
         with:
-          images: ghcr.io/${{ github.repository_owner }}/drawbridge
+          images: ghcr.io/${{ github.repository_owner }}/toolkeep
           tags: |
             type=ref,event=pr
             type=edge,branch=main

@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"drawbridge/internal/access"
-	"drawbridge/internal/mcpproxy"
-	"drawbridge/internal/servers"
-	"drawbridge/internal/store"
-	"drawbridge/internal/tokens"
-	"drawbridge/internal/upstream"
-	"drawbridge/internal/webauth"
+	"toolkeep/internal/access"
+	"toolkeep/internal/mcpproxy"
+	"toolkeep/internal/servers"
+	"toolkeep/internal/store"
+	"toolkeep/internal/tokens"
+	"toolkeep/internal/upstream"
+	"toolkeep/internal/webauth"
 )
 
 // --- directory ---
@@ -527,7 +527,7 @@ func (a *API) setAttachment(w http.ResponseWriter, r *http.Request, c caller) {
 	c.event.Target = in.PolicyID
 	c.event.Details = map[string]any{"principalType": in.PrincipalType, "principalId": in.PrincipalID, "attached": in.Attached}
 	// Attaching or detaching a policy about administration changes who administers
-	// Drawbridge (a detached Deny widens rights too); only root may do that.
+	// Toolkeep (a detached Deny widens rights too); only root may do that.
 	err := a.opts.Store.SetAttachment(r.Context(), store.Attachment{PolicyID: in.PolicyID, PrincipalType: in.PrincipalType, PrincipalID: in.PrincipalID}, in.Attached,
 		rootOnly(c, policyNotAdmin(in.PolicyID, rootOnlyMessage))...)
 	if err != nil {

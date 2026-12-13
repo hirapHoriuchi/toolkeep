@@ -54,7 +54,7 @@ export function App() {
   return (
     <div className="shell">
       <nav>
-        <div className="brand">Drawbridge</div>
+        <div className="brand">Toolkeep</div>
         {allowed.map((r) => (
           <a key={r.path} href={"#/" + r.path} className={r === current ? "active" : ""}>
             {t(r.label)}

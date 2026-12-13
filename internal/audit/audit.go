@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"drawbridge/internal/notify"
-	"drawbridge/internal/store"
+	"toolkeep/internal/notify"
+	"toolkeep/internal/store"
 )
 
 // Outcomes.
@@ -321,9 +321,9 @@ func (r *Recorder) sendDigest(ctx context.Context) {
 		r.addDigest(lines, true)
 		return
 	}
-	body := "These changes were made in Drawbridge:\n\n" + strings.Join(lines, "\n") +
+	body := "These changes were made in Toolkeep:\n\n" + strings.Join(lines, "\n") +
 		"\n\nReview them in the audit log of the admin console.\n"
-	if err := r.mailer.Send(ctx, to, fmt.Sprintf("Drawbridge: %d change(s)", len(lines)), body); err != nil {
+	if err := r.mailer.Send(ctx, to, fmt.Sprintf("Toolkeep: %d change(s)", len(lines)), body); err != nil {
 		r.logger.Warn("sending the change digest failed; will retry", "err", err)
 		r.addDigest(lines, true)
 	}

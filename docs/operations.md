@@ -3,7 +3,7 @@
 ## TLS and the public URL
 
 The gateway speaks plain HTTP on port 8080; terminate TLS in a reverse proxy and set
-`DRAWBRIDGE_PUBLIC_URL` to the `https://` address users see. Security keys (FIDO2) and
+`TOOLKEEP_PUBLIC_URL` to the `https://` address users see. Security keys (FIDO2) and
 `Secure` cookies are only enabled when the public URL is HTTPS with a host name. Keep
 `/mcp` responses unbuffered in the proxy (they can be Server-Sent Events).
 
@@ -11,8 +11,8 @@ The gateway speaks plain HTTP on port 8080; terminate TLS in a reverse proxy and
 
 Back up two things, separately:
 
-1. **The PostgreSQL database**, e.g. `docker compose exec postgres pg_dump -U drawbridge drawbridge > drawbridge.sql`.
-2. **`DRAWBRIDGE_ENCRYPTION_KEY`**. Upstream secrets, users' upstream credentials and
+1. **The PostgreSQL database**, e.g. `docker compose exec postgres pg_dump -U toolkeep toolkeep > toolkeep.sql`.
+2. **`TOOLKEEP_ENCRYPTION_KEY`**. Upstream secrets, users' upstream credentials and
    identity-provider secrets in the database are encrypted with it. Without the key a
    restored database still works for sign-in and access rules, but every encrypted
    secret has to be entered again and every user has to reconnect their accounts.
@@ -22,17 +22,17 @@ To restore, start PostgreSQL, load the dump, and start the gateway with the same
 
 ## Audit log
 
-Events stay in the `audit_log` table for `DRAWBRIDGE_AUDIT_RETENTION_DAYS` (365) and are
+Events stay in the `audit_log` table for `TOOLKEEP_AUDIT_RETENTION_DAYS` (365) and are
 browsable under **Audit log** in the console (`admin:ViewAuditLog`). Once a day older
 events are moved to `audit-<first id>-<last id>.jsonl.gz` files in the audit volume, one
-JSON object per line. Copy these files to long-term storage; Drawbridge never deletes
+JSON object per line. Copy these files to long-term storage; Toolkeep never deletes
 them. If the database is unreachable, events that cannot be stored are written to the
 gateway's log (`"audit event not stored in the database"`), so collect container logs too.
 
 ## Upgrades
 
 Database migrations run automatically when the gateway starts, under a lock, so
-replicas can be upgraded one at a time. Use a release tag (`DRAWBRIDGE_VERSION=1.0`) in
+replicas can be upgraded one at a time. Use a release tag (`TOOLKEEP_VERSION=1.0`) in
 production; `edge` follows the main branch.
 
 ## Health
@@ -40,15 +40,15 @@ production; `edge` follows the main branch.
 - `GET /healthz`: the process is up.
 - `GET /readyz`: the database and Valkey are reachable.
 
-The image's health check calls `/drawbridge healthcheck`.
+The image's health check calls `/toolkeep healthcheck`.
 
 ## Recovering root
 
 If root's password or second factors are lost, from the server shell:
 
 ```sh
-docker compose -f deploy/compose.yml exec -e NEW_PASSWORD drawbridge \
-  /drawbridge root reset -password-env NEW_PASSWORD -remove-factors
+docker compose -f deploy/compose.yml exec -e NEW_PASSWORD toolkeep \
+  /toolkeep root reset -password-env NEW_PASSWORD -remove-factors
 ```
 
 This sets a new password, clears lockouts, signs root out everywhere and (with
