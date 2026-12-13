@@ -64,14 +64,17 @@ func (s *Store) PasswordLinkFor(ctx context.Context, tokenHash []byte) (Password
 	return l, err
 }
 
-// signOutEverywhere ends a user's browser sessions, revokes every OAuth grant and
-// deletes every personal access token, so MCP clients must sign in again or be given a
-// new token. Tokens go too because whoever held the old credentials may have used them
-// to obtain one, and a reset is meant to leave nothing of theirs working.
+// signOutEverywhere ends a user's browser sessions, revokes every OAuth grant, discards
+// unused authorization codes and deletes every personal access token, so MCP clients
+// must sign in again or be given a new token. Codes go because exchanging one creates a
+// new grant, which would outlive the reset; tokens go because whoever held the old
+// credentials may have used them to obtain one. A reset is meant to leave nothing of
+// theirs working.
 func signOutEverywhere(ctx context.Context, tx pgx.Tx, userID string) error {
 	for _, q := range []string{
 		`DELETE FROM web_sessions WHERE user_id = $1`,
 		`UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+		`DELETE FROM oauth_codes WHERE user_id = $1`,
 		`DELETE FROM personal_tokens WHERE user_id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, q, userID); err != nil {

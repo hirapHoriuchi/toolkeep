@@ -139,6 +139,10 @@ func TestDisableUserEndsAccess(t *testing.T) {
 	if err := s.IssueTokens(ctx, g, access, secret.Hash("refresh"), time.Hour, time.Hour); err != nil {
 		t.Fatal(err)
 	}
+	code := secret.Hash("code")
+	if err := s.SaveCode(ctx, code, store.AuthCode{ClientID: client.ID, UserID: u.ID, RedirectURI: "http://127.0.0.1/cb", CodeChallenge: "x", Resource: "http://gw.test/mcp"}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := s.SetUserDisabled(ctx, u.ID, true); err != nil {
 		t.Fatal(err)
@@ -155,6 +159,10 @@ func TestDisableUserEndsAccess(t *testing.T) {
 	}
 	if _, err := s.LookupAccessToken(ctx, access); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("token came back after re-enable: %v", err)
+	}
+	// Nor can a code issued before the user was disabled be exchanged now.
+	if _, err := s.ConsumeCode(ctx, code); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("authorization code survived disable: %v", err)
 	}
 }
 

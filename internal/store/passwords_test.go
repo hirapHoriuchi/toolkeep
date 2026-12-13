@@ -23,6 +23,18 @@ func connectClient(t *testing.T, s *store.Store, u store.User, c store.OAuthClie
 	return access
 }
 
+// startAuthorization saves an authorization code for the user that has not been
+// exchanged yet, as an MCP client in the middle of signing in would hold.
+func startAuthorization(t *testing.T, s *store.Store, u store.User, c store.OAuthClient, name string) []byte {
+	t.Helper()
+	code := secret.Hash(name + "-code")
+	in := store.AuthCode{ClientID: c.ID, UserID: u.ID, RedirectURI: "http://127.0.0.1/cb", CodeChallenge: "x", Resource: "http://gw.test/mcp"}
+	if err := s.SaveCode(ctx, code, in, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
 // issuePersonalToken gives the user a personal access token and returns its hash.
 func issuePersonalToken(t *testing.T, s *store.Store, u store.User, name string) []byte {
 	t.Helper()
@@ -39,8 +51,10 @@ func issuePersonalToken(t *testing.T, s *store.Store, u store.User, name string)
 func TestPasswordChangesSignMCPClientsOut(t *testing.T) {
 	s, u, c := oauthFixture(t)
 
-	// Choosing a password through a link revokes existing grants and personal tokens.
+	// Choosing a password through a link revokes existing grants, unused authorization
+	// codes and personal tokens.
 	access := connectClient(t, s, u, c, "00000000-0000-0000-0000-0000000000a1", "before-password")
+	code := startAuthorization(t, s, u, c, "before-password")
 	personal := issuePersonalToken(t, s, u, "before-password")
 	link := secret.Hash("link")
 	if err := s.IssuePasswordToken(ctx, u.ID, store.PasswordInvite, link, time.Hour, 0); err != nil {
@@ -52,18 +66,25 @@ func TestPasswordChangesSignMCPClientsOut(t *testing.T) {
 	if _, err := s.LookupAccessToken(ctx, access); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("token survived a password change: %v", err)
 	}
+	if _, err := s.ConsumeCode(ctx, code); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("authorization code survived a password change: %v", err)
+	}
 	if _, err := s.LookupPersonalToken(ctx, personal); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("personal token survived a password change: %v", err)
 	}
 
 	// So does resetting the second factors.
 	access = connectClient(t, s, u, c, "00000000-0000-0000-0000-0000000000a2", "before-factor-reset")
+	code = startAuthorization(t, s, u, c, "before-factor-reset")
 	personal = issuePersonalToken(t, s, u, "before-factor-reset")
 	if err := s.ResetFactors(ctx, u.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.LookupAccessToken(ctx, access); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("token survived a factor reset: %v", err)
+	}
+	if _, err := s.ConsumeCode(ctx, code); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("authorization code survived a factor reset: %v", err)
 	}
 	if _, err := s.LookupPersonalToken(ctx, personal); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("personal token survived a factor reset: %v", err)

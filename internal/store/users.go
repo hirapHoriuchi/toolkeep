@@ -87,8 +87,9 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 }
 
 // SetUserDisabled disables or re-enables a user. Disabling also ends the user's browser
-// sessions, discards any pending password link and revokes every OAuth token, so access
-// stops immediately.
+// sessions, discards any pending password link and unused authorization codes, and
+// revokes every OAuth token, so access stops immediately and an old code cannot be
+// exchanged once the user is enabled again.
 func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -106,6 +107,7 @@ func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) e
 		for _, q := range []string{
 			`DELETE FROM web_sessions WHERE user_id = $1`,
 			`DELETE FROM password_tokens WHERE user_id = $1`,
+			`DELETE FROM oauth_codes WHERE user_id = $1`,
 		} {
 			if _, err := tx.Exec(ctx, q, id); err != nil {
 				return err
