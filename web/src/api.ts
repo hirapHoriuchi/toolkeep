@@ -143,6 +143,24 @@ export interface AuditEvent {
   details: unknown;
 }
 
+/** Matrix is the access matrix: what each group gets of each tool set, and how. */
+export interface Matrix {
+  groups: { id: string; name: string; description: string }[];
+  toolsets: { id: string; name: string; description: string; policyId?: string; items: number }[];
+  cells: {
+    groupId: string;
+    toolsetId: string;
+    /** attached: the tool set's managed policy is attached to the group (the box is ticked). */
+    attached: boolean;
+    /** via: the group's other policies that allow some of the tool set. */
+    via: string[];
+    /** deniedBy: the group's policies that deny some of it. */
+    deniedBy: string[];
+    /** full: the other policies alone allow all of it, and nothing in it is denied. */
+    full: boolean;
+  }[];
+}
+
 /** Directory holds the names every admin page may show, whatever its permissions. */
 export interface Directory {
   users: Pick<User, "id" | "email" | "root" | "disabled">[];
@@ -206,6 +224,7 @@ export const api = {
     id ? call<{ id: string }>("PUT", "/policies/" + enc(id), p) : call<{ id: string }>("POST", "/policies", p),
   deletePolicy: (id: string) => call<void>("DELETE", "/policies/" + enc(id)),
   attachments: () => call<Attachment[]>("GET", "/attachments"),
+  matrix: () => call<Matrix>("GET", "/matrix"),
   setAttachment: (a: Attachment, attached: boolean) => call<void>("PUT", "/attachments", { ...a, attached }),
 
   users: () => call<User[]>("GET", "/users"),

@@ -196,3 +196,82 @@ func TestDenyOnWholeServerHidesPlaceholder(t *testing.T) {
 		t.Error("a deny on every wiki tool still allows connecting to wiki")
 	}
 }
+
+func TestToolsetsFromConfigGetManagedPolicies(t *testing.T) {
+	s, _, _ := setup(t)
+	managed := func() bool {
+		d, err := s.LoadAccess(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range d.Policies {
+			if p.Name == store.ToolsetPolicyName("ad-ops") {
+				return p.Builtin
+			}
+		}
+		return false
+	}
+	if !managed() {
+		t.Fatal("a tool set from access as code has no managed policy")
+	}
+	exported, err := s.ExportAccess(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(exported.Policies) != 3 {
+		t.Errorf("export lists %d policies, want the 3 custom ones", len(exported.Policies))
+	}
+
+	// Pruning the tool set away takes its managed policy with it.
+	if err := s.ApplyAccess(ctx, store.AccessConfig{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if managed() {
+		t.Error("the managed policy of a pruned tool set survived")
+	}
+}
+
+func TestGroupCoverage(t *testing.T) {
+	s, e, _ := setup(t)
+	d, err := s.LoadAccess(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := map[string]string{}
+	for _, g := range d.Groups {
+		group[g.Name] = g.ID
+	}
+	policy := map[string]string{}
+	for _, p := range d.Policies {
+		policy[p.Name] = p.ID
+	}
+	items := []string{"ads/*", "wiki/get_*"}
+
+	// marketing has the tool set through AdOps, but NoDeletes takes ads/delete_* away.
+	c := e.GroupCoverage(group["marketing"], items, policy[store.ToolsetPolicyName("ad-ops")])
+	if c.Full || len(c.Via) != 1 || c.Via[0] != "AdOps" || len(c.DeniedBy) != 1 || c.DeniedBy[0] != "NoDeletes" {
+		t.Errorf("marketing: %+v", c)
+	}
+	// Leaving AdOps out as well leaves nothing.
+	c = e.GroupCoverage(group["marketing"], []string{"wiki/get_*"}, policy["AdOps"])
+	if c.Full || len(c.Via) != 0 {
+		t.Errorf("marketing without AdOps: %+v", c)
+	}
+	// dev reaches the wiki items through Wiki but none of ads.
+	c = e.GroupCoverage(group["dev"], items, "")
+	if c.Full || len(c.Via) != 1 || c.Via[0] != "Wiki" {
+		t.Errorf("dev: %+v", c)
+	}
+	c = e.GroupCoverage(group["dev"], []string{"wiki/get_*"}, "")
+	if !c.Full {
+		t.Errorf("dev, wiki only: %+v", c)
+	}
+	// A narrower Allow touches an item without covering it.
+	c = e.GroupCoverage(group["dev"], []string{"wiki*"}, "")
+	if c.Full || len(c.Via) != 1 {
+		t.Errorf("dev, wider item: %+v", c)
+	}
+	if c := e.GroupCoverage(group["dev"], nil, ""); c.Full {
+		t.Errorf("an empty tool set counts as covered: %+v", c)
+	}
+}

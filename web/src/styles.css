@@ -1,22 +1,29 @@
 :root {
   --bg: #f6f7f9; --panel: #fff; --fg: #1d2330; --muted: #5b6475; --line: #dde1e8;
   --accent: #2c5fd6; --accent-fg: #fff; --danger: #b42318; --hover: #eef1f6;
+  --warn: #93370d; --warn-bg: #fffaeb; --warn-line: #fec84b; --ok: #067647;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #12151b; --panel: #1b2029; --fg: #e8ebf1; --muted: #9aa3b2; --line: #2c3340;
-    --accent: #6c95f5; --accent-fg: #0b1020; --danger: #f97066; --hover: #232a36; }
+    --accent: #6c95f5; --accent-fg: #0b1020; --danger: #f97066; --hover: #232a36;
+    --warn: #fedf89; --warn-bg: #2a2112; --warn-line: #93370d; --ok: #47cd89; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
 .shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
-nav { background: var(--panel); border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 2px; }
+/* The menu stays in view while the page scrolls, so sign-out is always reachable. */
+nav { background: var(--panel); border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 2px;
+  position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; }
 nav .brand { font-weight: 700; padding: 4px 10px 14px; }
 nav a { color: var(--fg); text-decoration: none; padding: 7px 10px; border-radius: 6px; }
 nav a:hover { background: var(--hover); }
 nav a.active { background: var(--accent); color: var(--accent-fg); }
 nav .me { margin-top: auto; display: flex; flex-direction: column; padding: 10px; gap: 2px; word-break: break-all; }
+nav .me a { padding: 0; }
+nav .me form { margin-top: 8px; }
+nav .me button { width: 100%; }
 main { padding: 24px 32px; min-width: 0; }
 main.center { display: grid; place-items: center; min-height: 100vh; }
 .page-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
@@ -47,11 +54,30 @@ input[type="checkbox"] { width: auto; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .error { color: var(--danger); }
 .note { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
-.tag { font-size: .75rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; color: var(--muted); }
+.tag { font-size: .75rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; color: var(--muted); white-space: nowrap; }
 ul.plain { list-style: none; padding: 0; margin: 0; }
 ul.plain li { padding: 4px 0; border-bottom: 1px solid var(--line); }
 .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: grid; place-items: center; padding: 20px; z-index: 10; }
+.backdrop.over { z-index: 20; }
 .modal { background: var(--panel); border-radius: 10px; padding: 22px; width: min(640px, 100%); max-height: 90vh; overflow: auto; }
+.modal.confirm { width: min(480px, 100%); }
+.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.modal-head h2 { margin: 0; }
+.modal-head .sub { margin: 2px 0 0; }
+button.close { background: transparent; color: var(--muted); font-size: 1.35rem; line-height: 1; padding: 2px 8px; }
+button.close:hover { background: var(--hover); color: var(--fg); }
+/* A dialog's buttons stay in view at its bottom however long the form is. Sticky offsets
+   count from inside the dialog's padding, hence the negative bottom. */
+.modal > .buttons:last-child { position: sticky; bottom: -22px; margin: 14px -22px -22px; padding: 12px 22px; background: var(--panel); border-top: 1px solid var(--line); }
+.buttons.end { justify-content: flex-end; }
+.confirm-body p { margin: 0 0 8px; }
+button.danger.solid { background: var(--danger); color: var(--panel); border-color: var(--danger); }
+.warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-line); border-radius: 6px; padding: 10px 12px; }
+.invalid { border-color: var(--danger) !important; }
+.field > span.field-error { color: var(--danger); margin: 4px 0 0; }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 16px 0 10px; }
+.tabs button { background: transparent; color: var(--muted); border-radius: 6px 6px 0 0; border-bottom: 2px solid transparent; }
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
 .scroller { height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .tool-row { position: absolute; left: 0; right: 0; height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); }
 .tool-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
@@ -61,12 +87,26 @@ ul.plain li { padding: 4px 0; border-bottom: 1px solid var(--line); }
 details summary { cursor: pointer; margin: 8px 0; color: var(--accent); }
 @media (max-width: 720px) {
   .shell { grid-template-columns: 1fr; }
-  nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); position: static; height: auto; overflow: visible; }
   nav .me { margin: 0; }
+  nav .me button { width: auto; }
   main { padding: 16px; }
 }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .filters .search { flex: 1 1 200px; margin: 0; }
-.tag.denied, .tag.failed { color: var(--danger); border-color: var(--danger); }
+.tag.denied, .tag.failed { color: var(--danger); border-color: var(--danger); font-weight: 600; }
+.tag.ok { color: var(--ok); border-color: var(--ok); }
+/* Denied and failed events are what an audit looks for: mark them, never fade them. */
+tr.denied > td:first-child, tr.failed > td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+.break { overflow-wrap: anywhere; }
+.chip { background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+.chip[aria-pressed="true"] { background: var(--danger); border-color: var(--danger); color: var(--panel); }
+.matrix td .via { display: block; font-size: .75rem; color: var(--muted); max-width: 14em; overflow: hidden; text-overflow: ellipsis; margin: 2px auto 0; }
+.matrix td .via.full { color: var(--ok); }
+.matrix td .via.denied { color: var(--danger); }
+.matrix td a.via { text-decoration: none; }
+.matrix td a.via:hover { text-decoration: underline; }
+.ok-text { color: var(--ok); }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
 .copyable { display: flex; gap: 8px; align-items: flex-start; }
 .copyable pre { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; word-break: break-all; user-select: all; }

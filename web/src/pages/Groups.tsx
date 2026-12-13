@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type Directory, type Group } from "../api";
 import { t } from "../i18n";
-import { ErrorText, Field, Modal, Page, confirmDelete, run, useLoad } from "../ui";
+import { ErrorText, Field, Modal, Page, confirmDelete, confirmDiscard, run, useLoad } from "../ui";
 
 export function Groups() {
   const groups = useLoad(api.groups);
@@ -37,7 +37,14 @@ export function Groups() {
                   <button className="secondary" onClick={() => setEditing(g)}>
                     {t("edit")}
                   </button>
-                  <button className="danger" onClick={async () => confirmDelete() && (await run(() => api.deleteGroup(g.ID), setErr)) && groups.reload()}>
+                  <button
+                    className="danger"
+                    onClick={async () =>
+                      (await confirmDelete(g.Name, t("groupDeleteImpact").replace("{n}", String(g.Members.length)))) &&
+                      (await run(() => api.deleteGroup(g.ID), setErr)) &&
+                      groups.reload()
+                    }
+                  >
                     {t("delete")}
                   </button>
                 </td>
@@ -74,8 +81,12 @@ function GroupForm({ group, users, onClose, onSaved }: { group?: Group; users: D
     setMembers(next);
   };
   const shown = users.filter((u) => !u.root && u.email.toLowerCase().includes(filter.toLowerCase()));
+  const dirty =
+    name !== (group?.Name ?? "") ||
+    description !== (group?.Description ?? "") ||
+    [...members].sort().join() !== [...(group?.Members ?? [])].sort().join();
   return (
-    <Modal title={group ? `${t("edit")}: ${group.Name}` : t("add")} onClose={onClose}>
+    <Modal title={group ? `${t("edit")}: ${group.Name}` : t("add")} onClose={onClose} dirty={dirty}>
       <ErrorText error={err} />
       <Field label={t("name")}>
         <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -98,7 +109,7 @@ function GroupForm({ group, users, onClose, onSaved }: { group?: Group; users: D
         <button onClick={async () => (await run(() => api.saveGroup(group?.ID ?? "", { name, description, members: [...members] }), setErr)) && onSaved()}>
           {t("save")}
         </button>
-        <button className="secondary" onClick={onClose}>
+        <button className="secondary" onClick={async () => (await confirmDiscard(dirty)) && onClose()}>
           {t("cancel")}
         </button>
       </div>

@@ -15,6 +15,8 @@ wins.
 
 Every tool set has a managed policy, `toolset-<name>`, that allows it. The **access
 matrix** in the admin console attaches these to groups, so most access is a checkbox.
+Under each box the matrix also names the group's other policies that already allow part
+or all of the tool set, or deny part of it, so an empty box does not mean "no access".
 
 ## Policy documents
 
@@ -99,5 +101,8 @@ drawbridge access check ann@example.com wiki/search   # explain a decision
   "attachments": [{ "policy": "AdOps", "group": "marketing" }]
 }
 ```
+
+Tool sets applied from a file get their managed policy too, so the access matrix can
+grant them; `-prune` removes the managed policies of the tool sets it removes.
 
 Policy names starting with `toolset-` are reserved for tool sets.

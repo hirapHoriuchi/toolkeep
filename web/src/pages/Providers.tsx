@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type Provider } from "../api";
 import { t } from "../i18n";
-import { ErrorText, Field, Modal, Page, confirmDelete, run, useLoad } from "../ui";
+import { ErrorText, Field, Modal, Page, confirmAction, confirmDiscard, run, useLoad } from "../ui";
 
 type Kind = Provider["kind"];
 
@@ -43,7 +43,10 @@ export function Providers() {
                   <button className="secondary" onClick={() => setEditing(p)}>
                     {t("edit")}
                   </button>
-                  <button className="danger" onClick={async () => confirmDelete() && (await run(() => api.deleteProvider(p.id), setErr)) && reload()}>
+                  <button
+                    className="danger"
+                    onClick={async () => (await confirmDeleteProvider(p, data)) && (await run(() => api.deleteProvider(p.id), setErr)) && reload()}
+                  >
                     {t("delete")}
                   </button>
                 </td>
@@ -67,6 +70,24 @@ export function Providers() {
   );
 }
 
+// Deleting a provider ends sign-in through it; deleting the last enabled one leaves
+// only root able to sign in, so that one has to be confirmed by typing its name.
+function confirmDeleteProvider(p: Provider, all: Provider[]) {
+  const last = p.enabled && !all.some((o) => o.id !== p.id && o.enabled);
+  return confirmAction({
+    title: t("deleteTitle").replace("{name}", p.name),
+    body: (
+      <>
+        <p>{t(last ? "providerLastImpact" : "providerDeleteImpact").replace("{name}", p.name)}</p>
+        <p>{t("cannotUndo")}</p>
+      </>
+    ),
+    confirmLabel: t("deleteConfirm"),
+    danger: true,
+    typeToConfirm: last ? p.name : undefined,
+  });
+}
+
 function tenantOf(p?: Provider): string {
   const m = p?.issuer.match(/login\.microsoftonline\.com\/([^/]+)\//);
   return m ? m[1] : "";
@@ -81,6 +102,14 @@ function ProviderForm({ provider, onClose, onSaved }: { provider?: Provider; onC
   const [clientSecret, setClientSecret] = useState("");
   const [enabled, setEnabled] = useState(provider?.enabled ?? true);
   const [err, setErr] = useState("");
+  const dirty =
+    kind !== (provider?.kind ?? "microsoft") ||
+    name !== (provider?.name ?? "") ||
+    tenant !== tenantOf(provider) ||
+    issuer !== (provider?.kind === "oidc" ? provider.issuer : "") ||
+    clientId !== (provider?.clientId ?? "") ||
+    clientSecret !== "" ||
+    enabled !== (provider?.enabled ?? true);
   async function save() {
     let uri = "";
     const ok = await run(async () => {
@@ -89,7 +118,7 @@ function ProviderForm({ provider, onClose, onSaved }: { provider?: Provider; onC
     if (ok) onSaved(uri);
   }
   return (
-    <Modal title={provider ? `${t("edit")}: ${provider.name}` : t("add")} onClose={onClose}>
+    <Modal title={provider ? `${t("edit")}: ${provider.name}` : t("add")} onClose={onClose} dirty={dirty}>
       <ErrorText error={err} />
       <Field label={t("kind")}>
         <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
@@ -122,7 +151,7 @@ function ProviderForm({ provider, onClose, onSaved }: { provider?: Provider; onC
       </label>
       <div className="buttons">
         <button onClick={save}>{t("save")}</button>
-        <button className="secondary" onClick={onClose}>
+        <button className="secondary" onClick={async () => (await confirmDiscard(dirty)) && onClose()}>
           {t("cancel")}
         </button>
       </div>

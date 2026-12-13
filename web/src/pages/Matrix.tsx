@@ -1,23 +1,23 @@
 import { useState } from "react";
-import { api } from "../api";
+import { api, type Matrix as MatrixData } from "../api";
 import { t } from "../i18n";
 import { ErrorText, Page, run, useLoad } from "../ui";
 
-// Matrix shows which groups may use which tool sets. A cell attaches the tool set's
-// managed policy to the group.
+type Cell = MatrixData["cells"][number];
+
+// Matrix shows which groups may use which tool sets. A box attaches the tool set's
+// managed policy to the group; the line under it says what the group's other policies
+// already allow or deny of the tool set, so an empty box is not mistaken for no access.
 export function Matrix() {
-  const load = () => Promise.all([api.directory(), api.attachments()]);
-  const { data, error, reload } = useLoad(load);
+  const { data, error, reload } = useLoad(api.matrix);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   if (!data) return <Page title={t("nav_matrix")}>{error ? <ErrorText error={error} /> : <p>{t("loading")}</p>}</Page>;
-  const [{ groups, toolsets }, attachments] = data;
-  const has = (policyId: string, groupId: string) =>
-    attachments.some((a) => a.policyId === policyId && a.principalType === "group" && a.principalId === groupId);
+  const { groups, toolsets, cells } = data;
+  const cell = (groupId: string, toolsetId: string) => cells.find((c) => c.groupId === groupId && c.toolsetId === toolsetId);
 
   async function toggle(policyId: string, groupId: string, on: boolean) {
-    const key = policyId + groupId;
-    setBusy(key);
+    setBusy(policyId + groupId);
     await run(() => api.setAttachment({ policyId, principalType: "group", principalId: groupId }, on), setErr);
     setBusy("");
     reload();
@@ -30,42 +30,74 @@ export function Matrix() {
       {groups.length === 0 || toolsets.length === 0 ? (
         <p className="muted">{t("none")}</p>
       ) : (
-        <div className="matrix-wrap">
-          <table className="matrix">
-            <thead>
-              <tr>
-                <th />
-                {toolsets.map((ts) => (
-                  <th key={ts.ID} title={ts.Description}>
-                    {ts.Name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map((g) => (
-                <tr key={g.ID}>
-                  <th>{g.Name}</th>
-                  {toolsets.map((ts) => {
-                    const on = has(ts.policyId, g.ID);
-                    return (
-                      <td key={ts.ID}>
-                        <input
-                          type="checkbox"
-                          aria-label={`${g.Name} × ${ts.Name}`}
-                          checked={on}
-                          disabled={!ts.policyId || busy === ts.policyId + g.ID}
-                          onChange={() => toggle(ts.policyId, g.ID, !on)}
-                        />
-                      </td>
-                    );
-                  })}
+        <>
+          <div className="matrix-wrap">
+            <table className="matrix">
+              <thead>
+                <tr>
+                  <th />
+                  {toolsets.map((ts) => (
+                    <th key={ts.id} title={ts.description}>
+                      {ts.name}
+                      {ts.items === 0 && <div className="muted small">{t("matrixEmpty")}</div>}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {groups.map((g) => (
+                  <tr key={g.id}>
+                    <th title={g.description}>{g.name}</th>
+                    {toolsets.map((ts) => {
+                      const c = cell(g.id, ts.id);
+                      const policyId = ts.policyId ?? "";
+                      return (
+                        <td key={ts.id}>
+                          <input
+                            type="checkbox"
+                            aria-label={`${g.name} × ${ts.name}`}
+                            title={policyId ? undefined : t("matrixNoPolicy")}
+                            checked={!!c?.attached}
+                            disabled={!policyId || busy === policyId + g.id}
+                            onChange={() => toggle(policyId, g.id, !c?.attached)}
+                          />
+                          {c && <CellNote c={c} />}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="legend muted small">
+            <span>☑ {t("matrixLegendTick")}</span>
+            <span className="ok-text">{t("matrixLegendVia")}</span>
+            <span className="error">{t("matrixLegendDenied")}</span>
+          </div>
+          {toolsets.some((ts) => !ts.policyId) && <p className="muted small">{t("matrixNoPolicy")}</p>}
+        </>
       )}
     </Page>
+  );
+}
+
+/** CellNote says what other policies already do to a group's use of a tool set. */
+function CellNote({ c }: { c: Cell }) {
+  const names = (list: string[]) => list.join(", ");
+  if (c.deniedBy.length > 0) {
+    const text = t("matrixDenied").replace("{names}", names(c.deniedBy));
+    return (
+      <a href="#/policies" className="via denied" title={text}>
+        {text}
+      </a>
+    );
+  }
+  if (c.via.length === 0) return null;
+  const text = t(c.full ? "matrixViaFull" : "matrixViaPartial").replace("{names}", names(c.via));
+  return (
+    <a href="#/policies" className={"via" + (c.full ? " full" : "")} title={text}>
+      {text}
+    </a>
   );
 }

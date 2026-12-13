@@ -214,6 +214,14 @@ func (s *Store) ApplyAccess(ctx context.Context, cfg AccessConfig, prune bool) e
 					return err
 				}
 			}
+			// Like tool sets made in the admin UI, give it the managed policy that the
+			// access matrix attaches to groups.
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO policies (name, description, document, builtin) VALUES ($1, $2, $3, true)
+				ON CONFLICT (name) DO NOTHING`,
+				ToolsetPolicyName(t.Name), "Grants the tool set "+t.Name+" (managed).", toolsetPolicyDoc(t.Name)); err != nil {
+				return fmt.Errorf("toolset %q: %w", t.Name, err)
+			}
 		}
 
 		policyNames := []string{}
@@ -286,6 +294,12 @@ func (s *Store) ApplyAccess(ctx context.Context, cfg AccessConfig, prune bool) e
 				if _, err := tx.Exec(ctx, q.sql, q.keep); err != nil {
 					return err
 				}
+			}
+			// The managed policies of the tool sets just removed.
+			if _, err := tx.Exec(ctx, `
+				DELETE FROM policies p WHERE p.builtin AND starts_with(p.name, $1)
+					AND NOT EXISTS (SELECT 1 FROM toolsets t WHERE $1 || t.name = p.name)`, toolsetPolicyPrefix); err != nil {
+				return err
 			}
 			rows, err := tx.Query(ctx, `SELECT policy_id, principal_type, principal_id FROM policy_attachments`)
 			if err != nil {

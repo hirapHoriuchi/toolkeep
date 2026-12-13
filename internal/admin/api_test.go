@@ -286,6 +286,28 @@ func TestMatrixGrantsToolset(t *testing.T) {
 		t.Error("granted more than the tool set")
 	}
 
+	// The matrix shows the ticked cell, and that a whole-server policy already covers it.
+	var policy struct{ ID string }
+	e.do(s, "POST", "/api/admin/policies", map[string]any{"name": "WikiAll",
+		"document": json.RawMessage(`{"statements":[{"effect":"Allow","actions":["mcp:CallTool"],"resources":["mgw:server/wiki"]}]}`)}, &policy)
+	e.do(s, "PUT", "/api/admin/attachments", map[string]any{"policyId": policy.ID, "principalType": "group", "principalId": group.ID, "attached": true}, nil)
+	var matrix struct {
+		Cells []struct {
+			GroupID  string `json:"groupId"`
+			Attached bool
+			Via      []string
+			Full     bool
+		}
+	}
+	if code := e.do(s, "GET", "/api/admin/matrix", nil, &matrix); code != http.StatusOK {
+		t.Fatalf("matrix: %d", code)
+	}
+	if len(matrix.Cells) != 1 || !matrix.Cells[0].Attached || !matrix.Cells[0].Full ||
+		len(matrix.Cells[0].Via) != 1 || matrix.Cells[0].Via[0] != "WikiAll" {
+		t.Errorf("matrix = %+v", matrix)
+	}
+	e.do(s, "PUT", "/api/admin/attachments", map[string]any{"policyId": policy.ID, "principalType": "group", "principalId": group.ID, "attached": false}, nil)
+
 	// Renaming the tool set keeps the grant.
 	e.do(s, "PUT", "/api/admin/toolsets/"+created.ID, map[string]any{"name": "wiki-readers", "items": []string{"wiki/get_*"}}, nil)
 	if !e.rules.CanUseTool(member.ID, mcpproxy.Entry{Server: "wiki", Original: "get_page"}) {

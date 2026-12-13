@@ -6,7 +6,7 @@
 {{range .Data.Rows}}
 <li><span>{{.Name}} <span class="muted">· {{if .Connected}}{{t $.Lang "conn.since" .Since}}{{else}}{{t $.Lang "conn.not"}}{{end}}</span></span>
 <span>
-{{if .Connected}}<form method="post" action="/connections/{{.Name}}/disconnect"><button type="submit" class="danger">{{t $.Lang "conn.disconnect"}}</button></form>
+{{if .Connected}}<form method="post" action="/connections/{{.Name}}/disconnect" data-confirm="{{t $.Lang "conn.disconnectq" .Name}}"><button type="submit" class="danger">{{t $.Lang "conn.disconnect"}}</button></form>
 {{else}}<a class="button" href="/connections/{{.Name}}/connect">{{t $.Lang "conn.connect"}}</a>{{end}}
 </span></li>
 {{end}}
@@ -20,4 +20,5 @@
 <pre><code>{{.Data.Desktop}}</code></pre>
 <hr>
 <a class="button secondary" href="/account">{{t .Lang "acct.title"}}</a>
+<script src="/static/confirm.js"></script>
 {{end}}

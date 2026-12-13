@@ -32,6 +32,10 @@ type rule struct {
 type snapshot struct {
 	version int64
 	rules   map[string][]rule // user ID -> every rule that applies to the user
+	// policy ID -> its rules, and group ID -> the policies attached to the group, for
+	// explaining what a group gets in the access matrix
+	policyRules   map[string][]rule
+	groupPolicies map[string][]string
 	// who can be reached through each policy, for reverse lookups
 	data store.AccessData
 }
@@ -134,16 +138,18 @@ func compile(d store.AccessData, logger *slog.Logger) *snapshot {
 		members[g.ID] = g.Members
 	}
 	rules := map[string][]rule{}
+	groupPolicies := map[string][]string{}
 	for _, a := range d.Attachments {
 		users := []string{a.PrincipalID}
 		if a.PrincipalType == store.PrincipalGroup {
 			users = members[a.PrincipalID]
+			groupPolicies[a.PrincipalID] = append(groupPolicies[a.PrincipalID], a.PolicyID)
 		}
 		for _, u := range users {
 			rules[u] = append(rules[u], policies[a.PolicyID]...)
 		}
 	}
-	return &snapshot{version: d.Version, rules: rules, data: d}
+	return &snapshot{version: d.Version, rules: rules, policyRules: policies, groupPolicies: groupPolicies, data: d}
 }
 
 // expand turns convenience resources into tool patterns: a server means all its tools,
@@ -211,6 +217,90 @@ func (e *Engine) Explain(userID, action, resource string) Decision {
 	}
 	d.Allowed = len(d.AllowedBy) > 0 && len(d.DeniedBy) == 0
 	return d
+}
+
+// Coverage is what a group's policies, other than one left out, do to a tool set.
+type Coverage struct {
+	Via      []string // policies that allow some of the tool set's items
+	DeniedBy []string // policies that deny some of them
+	Full     bool     // every item is allowed and nothing in them is denied
+}
+
+// GroupCoverage reports how the policies attached to a group, other than skipPolicy (the
+// tool set's own managed policy), treat the items of a tool set. It answers the access
+// matrix's questions: can this group use the tool set some other way, and does a Deny
+// take part of it away? An item is a pattern; an Allow counts as covering it only when
+// the Allow's pattern covers all of it, while a Deny counts when it overlaps any of it.
+func (e *Engine) GroupCoverage(groupID string, items []string, skipPolicy string) Coverage {
+	e.mu.RLock()
+	s := e.snap
+	e.mu.RUnlock()
+	c := Coverage{Full: len(items) > 0}
+	add := func(list *[]string, name string) {
+		for _, n := range *list {
+			if n == name {
+				return
+			}
+		}
+		*list = append(*list, name)
+	}
+	for _, item := range items {
+		action, res := ActionCallTool, toolPrefix+item
+		if strings.HasPrefix(item, skillPrefix) {
+			action, res = ActionUseSkill, item
+		}
+		covered, denied := false, false
+		for _, pid := range s.groupPolicies[groupID] {
+			for _, r := range s.policyRules[pid] {
+				if !matchAny(r.actions, action) {
+					continue
+				}
+				for _, pat := range r.resources {
+					switch {
+					case r.effect == Deny && overlap(pat, res):
+						denied = true
+						add(&c.DeniedBy, r.policy)
+					case r.effect == Allow && pid != skipPolicy && overlap(pat, res):
+						add(&c.Via, r.policy)
+						// Match reads the item's own '*' as a literal, so this holds
+						// only when the pattern covers everything the item names.
+						covered = covered || Match(pat, res)
+					}
+				}
+			}
+		}
+		if !covered || denied {
+			c.Full = false
+		}
+	}
+	return c
+}
+
+// overlap reports whether two patterns, where '*' matches any run of characters, match
+// some value in common.
+func overlap(a, b string) bool {
+	seen := map[[2]int]bool{}
+	var walk func(i, j int) bool
+	walk = func(i, j int) bool {
+		if i == len(a) && j == len(b) {
+			return true
+		}
+		k := [2]int{i, j}
+		if seen[k] {
+			return false
+		}
+		seen[k] = true
+		switch {
+		case i < len(a) && a[i] == '*':
+			return walk(i+1, j) || (j < len(b) && walk(i, j+1))
+		case j < len(b) && b[j] == '*':
+			return walk(i, j+1) || (i < len(a) && walk(i+1, j))
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			return walk(i+1, j+1)
+		}
+		return false
+	}
+	return walk(0, 0)
 }
 
 // CanUseTool implements mcpproxy.Authorizer. The connect placeholder of a per-user

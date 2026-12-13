@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type AuthConfig, type Server, type ServerInput } from "../api";
 import { t } from "../i18n";
-import { ErrorText, Field, Modal, Page, confirmDelete, lines, parsePairs, run, useLoad } from "../ui";
+import { ErrorText, Field, Modal, Page, confirmDelete, confirmDiscard, lines, pairErrors, parsePairs, run, useLoad } from "../ui";
 
 type AuthType = NonNullable<AuthConfig["type"]>;
 
@@ -19,6 +19,8 @@ interface Form {
   secretHeaders: string;
   fields: string;
   existing: boolean;
+  /** hasSecrets: secrets or users' own credentials are stored that a change of trust removes. */
+  hasSecrets: boolean;
 }
 
 function toForm(s?: Server): Form {
@@ -38,12 +40,22 @@ function toForm(s?: Server): Form {
     secretHeaders: "",
     fields: (s?.auth?.fields ?? []).map((f) => (f.label ? `${f.header} | ${f.label}` : f.header)).join("\n"),
     existing: !!s,
+    hasSecrets: !!s && (s.hasClientSecret || (s.secretHeaderKeys ?? []).length > 0 || perUser(s.auth?.type)),
   };
 }
+
+const perUser = (type?: string) => type === "oauth_user" || type === "user_headers";
+
+/**
+ * trustChanged mirrors the server's rule: changing where credentials go or whom they are
+ * for drops the stored secrets and every user's credentials for the server.
+ */
+const trustChanged = (a: Form, b: Form) => a.url !== b.url || a.authType !== b.authType || a.authServer !== b.authServer || a.clientId !== b.clientId;
 
 export function Servers() {
   const { data, error, reload } = useLoad(api.servers);
   const [form, setForm] = useState<Form | null>(null);
+  const [details, setDetails] = useState<Server | null>(null);
   const [err, setErr] = useState("");
 
   async function save(f: Form) {
@@ -104,20 +116,26 @@ export function Servers() {
                 </td>
                 <td className="mono">{s.url}</td>
                 <td>{t(("auth_" + (s.auth?.type || "none")) as "auth_none")}</td>
-                <td>{s.auth?.type === "oauth_user" || s.auth?.type === "user_headers" ? "—" : s.tools}</td>
+                <td>{perUser(s.auth?.type) ? "—" : s.tools}</td>
                 <td className="actions">
-                  {s.source === "admin" && (
+                  {s.source === "admin" ? (
                     <>
                       <button className="secondary" onClick={() => setForm(toForm(s))}>
                         {t("edit")}
                       </button>
                       <button
                         className="danger"
-                        onClick={async () => confirmDelete() && (await run(() => api.deleteServer(s.name), setErr)) && reload()}
+                        onClick={async () =>
+                          (await confirmDelete(s.name, t("serverDeleteImpact"))) && (await run(() => api.deleteServer(s.name), setErr)) && reload()
+                        }
                       >
                         {t("delete")}
                       </button>
                     </>
+                  ) : (
+                    <button className="secondary" onClick={() => setDetails(s)}>
+                      {t("details")}
+                    </button>
                   )}
                 </td>
               </tr>
@@ -126,6 +144,7 @@ export function Servers() {
         </table>
       )}
       {form && <ServerForm form={form} onCancel={() => setForm(null)} onSave={save} error={err} />}
+      {details && <FileServer server={details} onClose={() => setDetails(null)} />}
     </Page>
   );
 }
@@ -133,8 +152,12 @@ export function Servers() {
 function ServerForm({ form, onCancel, onSave, error }: { form: Form; onCancel: () => void; onSave: (f: Form) => void; error: string }) {
   const [f, setF] = useState(form);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF({ ...f, [k]: v });
+  const dirty = JSON.stringify(f) !== JSON.stringify(form);
+  const badHeaders = pairErrors(f.headers);
+  const badSecrets = pairErrors(f.secretHeaders);
+  const losesSecrets = form.existing && form.hasSecrets && trustChanged(form, f);
   return (
-    <Modal title={form.existing ? `${t("edit")}: ${form.name}` : t("add")} onClose={onCancel}>
+    <Modal title={form.existing ? `${t("edit")}: ${form.name}` : t("serverAddTitle")} onClose={onCancel} dirty={dirty}>
       <ErrorText error={error} />
       <Field label={t("name")}>
         <input value={f.name} disabled={f.existing} onChange={(e) => set("name", e.target.value)} placeholder="wiki" />
@@ -175,18 +198,72 @@ function ServerForm({ form, onCancel, onSave, error }: { form: Form; onCancel: (
         </Field>
       )}
       <Field label={t("headersShared")}>
-        <textarea rows={2} value={f.headers} onChange={(e) => set("headers", e.target.value)} />
+        <textarea rows={2} className={badHeaders.length ? "invalid" : ""} value={f.headers} onChange={(e) => set("headers", e.target.value)} />
+        <PairError bad={badHeaders} />
       </Field>
       <Field label={t("secretHeaders")}>
-        <textarea rows={2} value={f.secretHeaders} placeholder={f.existing ? t("keepSecret") : "Authorization: Bearer …"} onChange={(e) => set("secretHeaders", e.target.value)} />
+        <textarea
+          rows={2}
+          className={badSecrets.length ? "invalid" : ""}
+          value={f.secretHeaders}
+          placeholder={f.existing ? t("keepSecret") : "Authorization: Bearer …"}
+          onChange={(e) => set("secretHeaders", e.target.value)}
+        />
+        {/* Secret lines are not echoed back: say only how many are malformed. */}
+        {badSecrets.length > 0 && <span className="field-error">{t("badSecretPairs").replace("{n}", String(badSecrets.length))}</span>}
       </Field>
       <label className="check">
         <input type="checkbox" checked={f.enabled} onChange={(e) => set("enabled", e.target.checked)} /> {t("enabled")}
       </label>
+      {losesSecrets && (
+        <p className="warn" role="alert">
+          {t("secretsWillClear")}
+        </p>
+      )}
       <div className="buttons">
-        <button onClick={() => onSave(f)}>{t("save")}</button>
-        <button className="secondary" onClick={onCancel}>
+        <button disabled={badHeaders.length > 0 || badSecrets.length > 0} onClick={() => onSave(f)}>
+          {t("save")}
+        </button>
+        <button className="secondary" onClick={async () => (await confirmDiscard(dirty)) && onCancel()}>
           {t("cancel")}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function PairError({ bad }: { bad: string[] }) {
+  if (bad.length === 0) return null;
+  return <span className="field-error">{t("badPairs").replace("{lines}", bad.join(" / "))}</span>;
+}
+
+/** FileServer shows a server from the configuration file, which the console cannot change. */
+function FileServer({ server, onClose }: { server: Server; onClose: () => void }) {
+  const rows: [string, string][] = [
+    [t("url"), server.url],
+    [t("authType"), t(("auth_" + (server.auth?.type || "none")) as "auth_none")],
+    [t("timeout"), server.timeout || "—"],
+    [t("headersShared"), Object.keys(server.headers ?? {}).join(", ") || "—"],
+    [t("secretHeaders"), (server.secretHeaderKeys ?? []).join(", ") || "—"],
+    [t("enabled"), server.enabled ? "✓" : "—"],
+    [t("toolCount"), perUser(server.auth?.type) ? "—" : String(server.tools)],
+  ];
+  return (
+    <Modal title={server.name} onClose={onClose}>
+      <p className="note small">{t("fileServerHelp")}</p>
+      <table>
+        <tbody>
+          {rows.map(([label, value]) => (
+            <tr key={label}>
+              <th className="small">{label}</th>
+              <td className="mono small break">{value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="buttons">
+        <button className="secondary" onClick={onClose}>
+          {t("close")}
         </button>
       </div>
     </Modal>

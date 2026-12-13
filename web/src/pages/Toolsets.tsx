@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type Toolset } from "../api";
 import { t } from "../i18n";
-import { ErrorText, Field, Modal, Page, confirmDelete, lines, run, useLoad } from "../ui";
+import { ErrorText, Field, Modal, Page, confirmDelete, confirmDiscard, lines, run, useLoad } from "../ui";
 import { ToolList, useToolSearch } from "./Tools";
 
 export function Toolsets() {
@@ -36,7 +36,10 @@ export function Toolsets() {
                   <button className="secondary" onClick={() => setEditing(ts)}>
                     {t("edit")}
                   </button>
-                  <button className="danger" onClick={async () => confirmDelete() && (await run(() => api.deleteToolset(ts.ID), setErr)) && reload()}>
+                  <button
+                    className="danger"
+                    onClick={async () => (await confirmDelete(ts.Name, t("toolsetDeleteImpact"))) && (await run(() => api.deleteToolset(ts.ID), setErr)) && reload()}
+                  >
                     {t("delete")}
                   </button>
                 </td>
@@ -70,8 +73,9 @@ function ToolsetForm({ toolset, onClose, onSaved }: { toolset?: Toolset; onClose
     const now = lines(items);
     if (!now.includes(pattern)) setItems([...now, pattern].join("\n"));
   };
+  const dirty = name !== (toolset?.Name ?? "") || description !== (toolset?.Description ?? "") || lines(items).join() !== (toolset?.Items ?? []).join();
   return (
-    <Modal title={toolset ? `${t("edit")}: ${toolset.Name}` : t("add")} onClose={onClose}>
+    <Modal title={toolset ? `${t("edit")}: ${toolset.Name}` : t("add")} onClose={onClose} dirty={dirty}>
       <ErrorText error={err} />
       <Field label={t("name")}>
         <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -95,7 +99,7 @@ function ToolsetForm({ toolset, onClose, onSaved }: { toolset?: Toolset; onClose
         >
           {t("save")}
         </button>
-        <button className="secondary" onClick={onClose}>
+        <button className="secondary" onClick={async () => (await confirmDiscard(dirty)) && onClose()}>
           {t("cancel")}
         </button>
       </div>

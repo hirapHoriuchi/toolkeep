@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { api } from "./api";
 import { t } from "./i18n";
-import { ErrorText, useLoad } from "./ui";
+import { ConfirmHost, ErrorText, useLoad } from "./ui";
 import { Audit } from "./pages/Audit";
 import { Groups } from "./pages/Groups";
 import { Matrix } from "./pages/Matrix";
@@ -66,9 +66,15 @@ export function App() {
           <a href="/account" className="small">
             {t("account")}
           </a>
+          <form method="post" action="/logout">
+            <button type="submit" className="secondary small">
+              {t("signOut")}
+            </button>
+          </form>
         </div>
       </nav>
       <main>{Page ? <Page /> : <p className="muted">{t("none")}</p>}</main>
+      <ConfirmHost />
     </div>
   );
 }

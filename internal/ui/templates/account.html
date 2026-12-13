@@ -7,7 +7,7 @@
 <ul class="list">
 {{range .Data.Factors}}
 <li><span>{{.Label}} <span class="muted">· {{if .LastUsed}}{{t $.Lang "acct.used" .LastUsed}}{{else}}{{t $.Lang "acct.never"}}{{end}}</span></span>
-<form method="post" action="/account/factors/{{.ID}}/delete"><button type="submit" class="danger">{{t $.Lang "action.del"}}</button></form></li>
+<form method="post" action="/account/factors/{{.ID}}/delete" data-confirm="{{t $.Lang "acct.delq" .Label}}"><button type="submit" class="danger">{{t $.Lang "action.del"}}</button></form></li>
 {{end}}
 </ul>
 <h2>{{t .Lang "acct.add"}}</h2>
@@ -22,4 +22,5 @@
 <a class="button" href="/connections">{{t .Lang "acct.connections"}}</a>
 {{end}}
 <form method="post" action="/logout"><button type="submit" class="secondary">{{t .Lang "action.out"}}</button></form>
+<script src="/static/confirm.js"></script>
 {{end}}

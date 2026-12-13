@@ -3,7 +3,11 @@ import { api, type AuditEvent } from "../api";
 import { t } from "../i18n";
 import { ErrorText, Page } from "../ui";
 
-const outcomes = ["", "ok", "denied", "failed"];
+const outcomes = ["", "ok", "denied", "failed"] as const;
+const outcomeLabel = (o: string) => t(("outcome_" + o) as "outcome_ok");
+
+/** hasDetails is false for details that say nothing, such as {} or null. */
+const hasDetails = (d: unknown) => d != null && !(typeof d === "object" && Object.keys(d as object).length === 0);
 
 // Audit pages backwards through the audit log, newest first.
 export function Audit() {
@@ -51,7 +55,7 @@ export function Audit() {
         <select value={outcome} onChange={(e) => setOutcome(e.target.value)} aria-label={t("auditOutcome")}>
           {outcomes.map((o) => (
             <option key={o} value={o}>
-              {o || t("auditAll")}
+              {o ? outcomeLabel(o) : t("auditAll")}
             </option>
           ))}
         </select>
@@ -64,25 +68,25 @@ export function Audit() {
           <thead>
             <tr>
               <th>{t("auditWhen")}</th>
+              <th>{t("auditOutcome")}</th>
               <th>{t("auditWho")}</th>
               <th>{t("auditWhat")}</th>
-              <th>{t("auditOutcome")}</th>
             </tr>
           </thead>
           <tbody>
             {events.map((e) => (
-              <tr key={e.id} className={e.outcome === "ok" ? "" : "dim"}>
+              <tr key={e.id} className={e.outcome === "ok" ? "" : e.outcome}>
                 <td className="small mono">{new Date(e.at).toLocaleString()}</td>
+                <td>
+                  <span className={"tag " + e.outcome}>{outcomeLabel(e.outcome)}</span>
+                </td>
                 <td className="small">
                   {e.actorEmail || "-"}
                   {e.remote && <div className="muted mono">{e.remote}</div>}
                 </td>
-                <td className="small">
+                <td className="small break">
                   <span className="mono">{e.action}</span> {e.target}
-                  {e.details != null && <div className="muted mono">{JSON.stringify(e.details)}</div>}
-                </td>
-                <td>
-                  <span className={"tag " + e.outcome}>{e.outcome}</span>
+                  {hasDetails(e.details) && <div className="muted mono">{JSON.stringify(e.details)}</div>}
                 </td>
               </tr>
             ))}

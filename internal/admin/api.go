@@ -251,6 +251,7 @@ func (a *API) routes() {
 	m.HandleFunc("DELETE /api/admin/policies/{id}", a.guard(access.ActionManagePolicies, a.deletePolicy))
 	m.HandleFunc("GET /api/admin/attachments", a.guard(access.ActionManagePolicies, a.listAttachments))
 	m.HandleFunc("PUT /api/admin/attachments", a.guard(access.ActionManagePolicies, a.setAttachment))
+	m.HandleFunc("GET /api/admin/matrix", a.guard(access.ActionManagePolicies, a.matrix))
 
 	m.HandleFunc("GET /api/admin/users", a.guard(access.ActionManageUsers, a.listUsers))
 	m.HandleFunc("POST /api/admin/users", a.guard(access.ActionManageUsers, a.addUser))

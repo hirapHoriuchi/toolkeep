@@ -450,6 +450,67 @@ func (a *API) listAttachments(w http.ResponseWriter, r *http.Request, _ caller) 
 	writeJSON(w, http.StatusOK, out)
 }
 
+// matrix answers the access matrix: each group × tool set cell says whether the tool
+// set's managed policy is attached, and what the group's other policies already allow or
+// deny of it, so that an unticked box is not read as "no access".
+func (a *API) matrix(w http.ResponseWriter, r *http.Request, _ caller) {
+	d, err := a.opts.Store.LoadAccess(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	type named struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		PolicyID    string `json:"policyId,omitempty"`
+		Items       int    `json:"items"`
+	}
+	type cell struct {
+		GroupID   string   `json:"groupId"`
+		ToolsetID string   `json:"toolsetId"`
+		Attached  bool     `json:"attached"`
+		Via       []string `json:"via"`
+		DeniedBy  []string `json:"deniedBy"`
+		Full      bool     `json:"full"`
+	}
+	out := struct {
+		Groups   []named `json:"groups"`
+		Toolsets []named `json:"toolsets"`
+		Cells    []cell  `json:"cells"`
+	}{Groups: []named{}, Toolsets: []named{}, Cells: []cell{}}
+	policyIDs := map[string]string{}
+	for _, p := range d.Policies {
+		policyIDs[p.Name] = p.ID
+	}
+	attached := map[[2]string]bool{}
+	for _, at := range d.Attachments {
+		if at.PrincipalType == store.PrincipalGroup {
+			attached[[2]string{at.PolicyID, at.PrincipalID}] = true
+		}
+	}
+	for _, g := range d.Groups {
+		out.Groups = append(out.Groups, named{ID: g.ID, Name: g.Name, Description: g.Description})
+	}
+	for _, t := range d.Toolsets {
+		pid := policyIDs[store.ToolsetPolicyName(t.Name)]
+		out.Toolsets = append(out.Toolsets, named{ID: t.ID, Name: t.Name, Description: t.Description, PolicyID: pid, Items: len(t.Items)})
+		for _, g := range d.Groups {
+			cov := a.opts.Rules.GroupCoverage(g.ID, t.Items, pid)
+			c := cell{GroupID: g.ID, ToolsetID: t.ID, Attached: pid != "" && attached[[2]string{pid, g.ID}],
+				Via: cov.Via, DeniedBy: cov.DeniedBy, Full: cov.Full}
+			if c.Via == nil {
+				c.Via = []string{}
+			}
+			if c.DeniedBy == nil {
+				c.DeniedBy = []string{}
+			}
+			out.Cells = append(out.Cells, c)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 type attachmentInput struct {
 	PolicyID      string `json:"policyId"`
 	PrincipalType string `json:"principalType"`

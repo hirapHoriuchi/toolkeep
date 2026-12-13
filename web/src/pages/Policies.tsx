@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type Attachment, type Policy } from "../api";
 import { t } from "../i18n";
-import { ErrorText, Field, Modal, Page, confirmDelete, run, useLoad } from "../ui";
+import { ErrorText, Field, Modal, Page, confirmDelete, confirmDiscard, run, useLoad } from "../ui";
 
 const example = {
   statements: [
@@ -54,7 +54,14 @@ export function Policies() {
                     <button className="secondary" onClick={() => setEditing(p)}>
                       {t("edit")}
                     </button>
-                    <button className="danger" onClick={async () => confirmDelete() && (await run(() => api.deletePolicy(p.ID), setErr)) && reload()}>
+                    <button
+                      className="danger"
+                      onClick={async () => {
+                        const to = attachments.filter((a) => a.policyId === p.ID).map(principal);
+                        const impact = to.length ? t("policyDeleteImpact").replace("{list}", to.join(", ")) : undefined;
+                        if ((await confirmDelete(p.Name, impact)) && (await run(() => api.deletePolicy(p.ID), setErr))) reload();
+                      }}
+                    >
                       {t("delete")}
                     </button>
                   </>
@@ -125,8 +132,10 @@ function AttachList({
 function PolicyForm({ policy, onClose, onSaved }: { policy?: Policy; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(policy?.Name ?? "");
   const [description, setDescription] = useState(policy?.Description ?? "");
-  const [doc, setDoc] = useState(JSON.stringify(policy?.Document ?? example, null, 2));
+  const [initialDoc] = useState(() => JSON.stringify(policy?.Document ?? example, null, 2));
+  const [doc, setDoc] = useState(initialDoc);
   const [err, setErr] = useState("");
+  const dirty = name !== (policy?.Name ?? "") || description !== (policy?.Description ?? "") || doc !== initialDoc;
   async function save() {
     let parsed: unknown;
     try {
@@ -138,7 +147,7 @@ function PolicyForm({ policy, onClose, onSaved }: { policy?: Policy; onClose: ()
     if (await run(() => api.savePolicy(policy?.ID ?? "", { name, description, document: parsed }), setErr)) onSaved();
   }
   return (
-    <Modal title={policy ? `${t("edit")}: ${policy.Name}` : t("add")} onClose={onClose}>
+    <Modal title={policy ? `${t("edit")}: ${policy.Name}` : t("add")} onClose={onClose} dirty={dirty}>
       <ErrorText error={err} />
       <Field label={t("name")}>
         <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -151,7 +160,7 @@ function PolicyForm({ policy, onClose, onSaved }: { policy?: Policy; onClose: ()
       </Field>
       <div className="buttons">
         <button onClick={save}>{t("save")}</button>
-        <button className="secondary" onClick={onClose}>
+        <button className="secondary" onClick={async () => (await confirmDiscard(dirty)) && onClose()}>
           {t("cancel")}
         </button>
       </div>
