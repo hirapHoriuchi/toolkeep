@@ -14,6 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Check that THIRD_PARTY_NOTICES matches the dependencies
+        run: |
+          sh deploy/third-party-notices.sh
+          git diff --exit-code THIRD_PARTY_NOTICES
       - name: Run tests in containers
         run: |
           docker compose -f deploy/compose.yml -f deploy/compose.dev.yml --env-file deploy/dev.env run --rm test

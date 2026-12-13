@@ -25,10 +25,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/toolkeep ./cmd/toolkeep
 # The audit archive directory must exist, owned by nonroot, for a volume mounted there.
 RUN mkdir -p /out/audit
+# The licenses of Toolkeep and of the third-party code compiled and bundled into it, with
+# the same modes wherever the image is built.
+RUN mkdir -p /out/doc && install -m 0644 LICENSE THIRD_PARTY_NOTICES /out/doc/
 
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/toolkeep /toolkeep
 COPY --from=build --chown=65532:65532 /out/audit /var/lib/toolkeep/audit
+# Next to the base image's own notices.
+COPY --from=build /out/doc /usr/share/doc/toolkeep
 USER nonroot:nonroot
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 CMD ["/toolkeep", "healthcheck"]
